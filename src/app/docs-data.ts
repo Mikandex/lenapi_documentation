@@ -103,6 +103,45 @@ export const guides: Guide[] = [
     ],
   },
   {
+    id: "troubleshooting-install",
+    group: "Troubleshooting",
+    title: "Python environment and CLI issues",
+    eyebrow: "TROUBLESHOOTING · INSTALLATION",
+    summary: "Fix installs and lenora commands that use the wrong Python environment.",
+    readTime: "3 min",
+    tags: ["pip", "python", "venv", "virtualenv", "lenora", "command not found", "path", "python 3.11", "python 3.14", "environment", "install", "executable"],
+    steps: [
+      {
+        title: "Check which Python and pip are active",
+        body: "A virtual environment prompt does not prove that every pip or CLI command resolves to that environment. Run pip through the selected Python interpreter to see exactly where LenAPI will be installed.",
+        code: `python -c 'import sys; print(sys.executable)'\npython -m pip --version`,
+        note: "Both paths should point inside your project's .venv directory. LenAPI supports Python 3.11 and newer; the Python version shown by the active interpreter is the one that matters.",
+      },
+      {
+        title: "Install LenAPI into that environment",
+        body: "Use python -m pip so installation is tied to the interpreter you just checked. This also installs the lenora command into that environment's scripts directory.",
+        code: `python -m pip install --upgrade lenapi\npython -m pip show lenapi`,
+      },
+      {
+        title: "Fix a global lenora script taking precedence",
+        body: "If a traceback points to a global path such as /Library/Frameworks/Python.framework/Versions/3.11/bin/lenora while your project uses a .venv, your shell selected the global launcher. Reinstall the entry point in the active environment, clear zsh's command cache, and check which executable is selected.",
+        code: `python -m pip install --force-reinstall lenapi\nrehash\ncommand -v lenora`,
+        note: "The command path should be .venv/bin/lenora. In bash, use hash -r instead of rehash. The launcher is tied to the Python environment that installed it; it does not switch interpreters automatically.",
+      },
+      {
+        title: "Run the virtual environment launcher directly",
+        body: "If the shell still finds a global launcher, call the executable inside the active environment explicitly. Then correct your PATH or reactivate the environment so its bin directory comes first.",
+        code: `"$VIRTUAL_ENV/bin/lenora" startproject myproject\n\n# After creating the project:\ncd myproject\npython lenora.py migration\npython lenora.py run`,
+      },
+      {
+        title: "Fix a command not found error",
+        body: "LenAPI installs the lenora CLI, not a lenapi command. If lenora is not found, activate the intended environment and install LenAPI there. The project command is startproject (singular).",
+        code: `source .venv/bin/activate\npython -m pip install lenapi\nlenora startproject myproject`,
+        note: "On Windows, activate with .venv\\Scripts\\activate and inspect the launcher with Get-Command lenora. If you use a different Python environment, replace .venv with its path.",
+      },
+    ],
+  },
+  {
     id: "routing",
     group: "Build APIs",
     title: "Routes and routers",
