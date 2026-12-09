@@ -1001,6 +1001,12 @@ python lenora.py migration`,
         code: `# For the database cache backend\npython lenora.py migration\n\n# Install the Redis client extra (quote brackets in zsh)\npython -m pip install 'lenapi[redis]'\n\n# Check a local Redis server\nredis-cli ping  # should print PONG`,
         note: "CACHE_BACKEND='redis' affects app.cache. For Redis-backed sessions, throttles, IP cooldowns, opaque bearer tokens, or HMAC nonce checks, also set SECURITY_STORAGE='redis'.",
       },
+      {
+        title: "Troubleshoot Redis unavailable errors",
+        body: "If LenAPI reports that Redis security storage or cache is unavailable, confirm that the Python Redis client is installed in the same virtual environment or container that runs the app, that Redis is running, and that REDIS_URL is set for the selected backend. The pip warning that its cache directory is not writable only means pip disabled its download cache; it does not prove the Redis client failed to install. CACHE_BACKEND='redis' configures app.cache, while SECURITY_STORAGE='redis' configures security storage; set the one your app actually uses.",
+        code: `# Confirm the client exists in this Python environment\npython -m pip show redis\npython -c "import redis; print(redis.__version__)"\n\n# Local app running directly on the host\nREDIS_URL = "redis://127.0.0.1:6379/0"\n\n# Check local Redis\nredis-cli ping  # should print PONG`,
+        note: "When LenAPI runs inside Docker, 127.0.0.1 points to the app container. Use the Redis service name on the same Compose network (for example redis://redis:6379/0); when connecting from Docker Desktop to a Redis server on the host, use the host gateway name supported by that platform. Rebuild or restart the app after changing dependencies or environment variables. Install dependencies in the image build, not in a running production container.",
+      },
     ],
   },
   {
