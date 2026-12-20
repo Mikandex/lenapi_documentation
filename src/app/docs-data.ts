@@ -85,6 +85,22 @@ export const guides: Guide[] = [
         code: `lenora startproject myproject\ncd myproject`,
       },
       {
+        title: "Explore the generated file tree",
+        body: "After running the command, your project contains the following files and directories. The framework creates the migration template and version directory immediately. Migration revision files appear when you generate migrations.",
+        filename: "Project tree",
+        code: `myproject/\n├── .gitignore\n├── __init__.py\n├── README.md\n├── settings.py\n├── main.py\n├── lenora.py\n├── alembic.ini\n├── pytest.ini\n├── app/\n│   ├── __init__.py\n│   ├── models.py\n│   ├── schemas.py\n│   └── admin.py\n├── migrations/\n│   ├── env.py\n│   ├── script.py.mako\n│   └── versions/\n│       ├── __init__.py\n│       └── .gitkeep\n└── tests/\n    └── __init__.py`,
+        list: [
+          "main.py initializes LENAPI and defines the home route.",
+          "settings.py holds project identity, database, security, and server settings.",
+          "lenora.py runs project commands such as migration, migrate, and run.",
+          "app/models.py contains database models. app/schemas.py contains request and response schemas. app/admin.py registers models for the admin console.",
+          "alembic.ini configures Alembic. migrations/env.py connects Alembic to project metadata, script.py.mako is the revision template, and versions/ stores generated revisions.",
+          "tests/__init__.py marks the test package. pytest.ini configures test discovery.",
+          "README.md links to the documentation. .gitignore excludes local artifacts. The remaining __init__.py files mark Python packages, and .gitkeep keeps the empty versions directory in the project tree.",
+        ],
+        note: "The default SQLite database file and migration revisions are created by migration commands. Media directories are created when needed.",
+      },
+      {
         title: "Initialize the generated project app first",
         body: "At the top of main.py, instantiate LENAPI before registering routes or routers. For a generated project, LenAPI discovers the calling module's settings, configures its namespace, and loads app.models. Existing projects using create_app() remain supported.",
         code: `# main.py\nfrom lenapi import LENAPI\n\napp = LENAPI()`,
