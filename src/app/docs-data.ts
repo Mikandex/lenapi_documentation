@@ -898,6 +898,181 @@ FRONTEND_REDIRECT_URI = "https://app.example.com/login/success"`,
     ],
   },
   {
+    id: "docs-protection",
+    group: "Middleware",
+    title: "Docs protection",
+    eyebrow: "SECURITY · PRIVATE DOCS",
+    summary: "Protect Swagger, ReDoc, and OpenAPI with admin sign-in.",
+    readTime: "3 min",
+    tags: ["docs", "swagger", "redoc", "openapi", "SAFE_GUARD_DOCS_URL", "DocsAuthMiddleware"],
+    steps: [
+{
+  "title": "Set JWT_SECRET before using authentication",
+  "body": "The JWT examples read the signing key from the environment. Generate a random key once, then set JWT_SECRET in the terminal that starts LenAPI. Replace the placeholder with the generated value.",
+  "filename": "Terminal · macOS / Linux",
+  "code": "python -c \"import secrets; print(secrets.token_urlsafe(48))\"\n\nexport JWT_SECRET=\"paste-the-generated-key-here\"\npython lenora.py run",
+  "note": "In PyCharm, add JWT_SECRET to the run configuration’s environment variables. Keep the same secret across restarts and server instances. Store production secrets securely."
+},
+{
+  "title": "Read the key in main.py",
+  "body": "The key must be at least 32 bytes for HS256. If JWT_SECRET is missing, os.environ raises KeyError at startup.",
+  "filename": "main.py",
+  "code": "import os\nfrom lenapi import LENAPI, JWTAuth\n\napp = LENAPI()\nauth = JWTAuth(\n    os.environ[\"JWT_SECRET\"],\n    security_store=app.security_store,\n)"
+},
+
+
+      {
+        "title": "DocsAuthMiddleware",
+        "body": "Protect Swagger, ReDoc and OpenAPI using a configured authenticator. Alternatively enable SAFE_GUARD_DOCS_URL in settings for the built-in admin sign-in.",
+        "code": "import os\nfrom lenapi import LENAPI, JWTAuth, DocsAuthMiddleware\n\napp = LENAPI()\nauth = JWTAuth(os.environ[\"JWT_SECRET\"], security_store=app.security_store)\napp.add_middleware(\n    DocsAuthMiddleware, auth=auth,\n    paths=(app.docs_url, app.redoc_url, app.openapi_url),\n)"
+      },
+
+      {
+        title: "Make Swagger documentation private",
+        body: "Set SAFE_GUARD_DOCS_URL to True to show an admin sign-in page at the base URL and protect Swagger/OpenAPI with database-backed admin sessions. Create an admin after the first migration.",
+        code: `# settings.py\nSAFE_GUARD_DOCS_URL = True\n\n# First run\n# python lenora.py migration\n# python lenora.py admin`,
+        note: "This protects documentation endpoints only. It does not automatically secure application API routes.",
+      },
+    ],
+  },
+  {
+    id: "authorization",
+    group: "Middleware",
+    title: "Roles, permissions and ownership",
+    eyebrow: "SECURITY · AUTHORIZATION",
+    summary: "Protect routes with require_role(), require_permission(), and require_owner(). Learn which values go in JWT claims and which are loaded from the database.",
+    readTime: "8 min",
+    tags: ["authorization", "rbac", "role", "roles", "permission", "permissions", "ownership", "require_role", "require_permission", "require_owner", "jwt", "claims"],
+    steps: [
+      {
+        title: "Define users and owned resources",
+        body: "Store roles and permissions on the user record. Each document stores the ID of its owner. Assign roles and permissions through trusted application code.",
+        code: `# app/models.py
+from lenapi import model
+
+class User(model.Model):
+    email = model.EmailField(unique=True, nullable=False)
+    password = model.StringField(max_length=255, nullable=False)
+    roles = model.JSONField(default=list)
+    permissions = model.JSONField(default=list)
+    is_active = model.BooleanField(default=True)
+
+class Document(model.Model):
+    title = model.StringField(max_length=255)
+    user_id = model.IntegerField(nullable=False)`,
+        note: "For one role, use role = model.StringField(max_length=30, default=\"student\") and issue a role claim. For multiple roles, use the roles list shown here.",
+      },
+      {
+        title: "Issue JWT claims at login",
+        body: "After checking the password, issue a token with the user's ID as the subject and their stored roles and permissions as claims. Configure JWT_SECRET with a secret of at least 32 bytes.",
+        code: `# app/router.py
+import asyncio
+import os
+from pydantic import BaseModel
+from lenapi import Router, JWTAuth, HTTPException, verify_password
+from app.models import User
+
+api = Router()
+auth = JWTAuth(os.environ["JWT_SECRET"])
+
+class LoginSchema(BaseModel):
+    email: str
+    password: str
+
+@api.post("/login")
+async def login(payload: LoginSchema):
+    user = await User.aget(email=payload.email)
+    if user is None or not user.is_active:
+        raise HTTPException(401, "Invalid credentials")
+    valid = await asyncio.to_thread(
+        verify_password, payload.password, user.password
+    )
+    if not valid:
+        raise HTTPException(401, "Invalid credentials")
+    return await auth.issue_tokens(
+        str(user.id),
+        claims={"roles": user.roles, "permissions": user.permissions},
+    )`,
+        note: "For a single role use claims={\"role\": user.role}. Send the access token as Authorization: Bearer <access_token>. Claims reflect the values at issuance; existing tokens can retain old permissions until expiry or revocation.",
+      },
+      {
+        title: "Restrict by role",
+        body: "require_role() accepts a role string or a list of roles in the verified identity. Any one matching role grants access. The helper reads claims without querying the user table.",
+        code: `from lenapi import Depends, require_role
+
+admin_only = require_role("admin", auth=auth)
+staff = require_role("admin", "supervisor", auth=auth)
+
+@api.get("/admin/dashboard")
+async def dashboard(identity=Depends(admin_only)):
+    return {"user_id": identity["sub"]}
+
+@api.get("/staff/reports")
+async def reports(identity=Depends(staff)):
+    return {"roles": identity.get("roles", [])}`,
+        note: "A valid identity without a matching role receives 403. Missing or invalid bearer tokens receive 401.",
+      },
+      {
+        title: "Restrict by permission",
+        body: "require_permission() checks permissions or scope claims. By default any listed permission can grant access. Set match_all=True to require every listed permission.",
+        code: `from lenapi import Depends, require_permission
+
+read_courses = require_permission("courses:read", auth=auth)
+edit_courses = require_permission(
+    "courses:read", "courses:write", auth=auth, match_all=True
+)
+
+@api.get("/courses")
+async def list_courses(identity=Depends(read_courses)):
+    return {"message": "Read access granted"}
+
+@api.patch("/courses/{course_id}")
+async def update_course(course_id: int, identity=Depends(edit_courses)):
+    return {"course_id": course_id, "message": "Edit access granted"}`,
+      },
+      {
+        title: "Restrict by resource ownership",
+        body: "require_owner() loads the resource using the path parameter and compares its owner field with the authenticated subject. The dependency returns the loaded object. Missing resources and ownership mismatches return 404.",
+        code: `from lenapi import Depends, require_owner
+from app.models import Document
+
+async def get_document(document_id: str):
+    if not document_id.isdecimal():
+        return None
+    return await Document.aget(id=int(document_id))
+
+document_owner = require_owner(
+    get_document,
+    auth=auth,
+    path_param="document_id",
+    owner_field="user_id",
+)
+
+@api.get("/documents/{document_id}")
+async def read_document(document=Depends(document_owner)):
+    return {"id": document.id, "title": document.title}
+
+@api.post("/documents")
+async def create_document(title: str, identity=Depends(auth)):
+    document = await Document.acreate(
+        title=title, user_id=int(identity["sub"])
+    )
+    return {"id": document.id}`,
+        note: "path_param defaults to \"id\" and owner_field defaults to \"user_id\". Set them to match your route and model. The helper also accepts user_id or id as identity claims when sub is absent.",
+      },
+      {
+        title: "Mount the router",
+        body: "Include the router on the application, then run migrations for the models. Create users with hashed passwords and assign permissions through an authorized process before trying the protected routes.",
+        code: `# main.py
+from lenapi import LENAPI
+from app.router import api
+
+app = LENAPI()
+app.include_router(api)`,
+      },
+    ],
+  },
+  {
     id: "dependencies",
     group: "Security",
     title: "Dependencies and shared logic",
