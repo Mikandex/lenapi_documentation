@@ -72,7 +72,7 @@ export const guides: Guide[] = [
     eyebrow: "GUIDE 02 · FOUNDATIONS",
     summary: "Install the framework, generate an app, and run a typed API locally.",
     readTime: "5 min",
-    tags: ["install", "project", "server", "quickstart"],
+    tags: ["install", "project", "server", "quickstart", "path parameter", "query parameter", "request body", "id", "validation", "schema", "router"],
     steps: [
       {
         title: "Install LenAPI",
@@ -110,6 +110,41 @@ export const guides: Guide[] = [
         title: "Build your first GET, POST, PUT, PATCH and DELETE routes",
         body: "Add these routes to main.py after creating the app. Each handler has a unique name. GET / returns a greeting, and the four /hello routes respond to their respective HTTP methods. Open /docs/ to try each route.",
         code: `from lenapi import LENAPI\n\napp = LENAPI()\n\n@app.get("/")\ndef index():\n    return "Hello, World! This is GET"\n\n@app.post("/hello")\ndef create_hello():\n    return {"message": "Hello, World! This is POST"}\n\n@app.put("/hello")\ndef replace_hello():\n    return {"message": "Hello, World! This is PUT"}\n\n@app.patch("/hello")\ndef update_hello():\n    return {"message": "Hello, World! This is PATCH"}\n\n@app.delete("/hello")\ndef delete_hello():\n    return {"message": "Hello, World! This is DELETE"}`,
+      },
+      {
+        title: "Read a path parameter and ID",
+        body: "Put an ID inside the route path using braces. Declare a parameter with the same name in the handler. LenAPI converts the value to the annotated type and rejects invalid integers.",
+        filename: "main.py",
+        code: `@app.get("/students/{student_id}")\ndef get_student(student_id: int):\n    return {"student_id": student_id}`,
+        note: "Try GET /students/12. The handler receives the integer 12.",
+      },
+      {
+        title: "Read query parameters",
+        body: "Parameters declared in the handler and absent from the path are read from the query string. Give them defaults when they are optional.",
+        filename: "main.py",
+        code: `@app.get("/students")\ndef list_students(limit: int = 20, offset: int = 0):\n    return {"limit": limit, "offset": offset}`,
+        note: "Try GET /students?limit=10&offset=20.",
+      },
+      {
+        title: "Accept a JSON request body",
+        body: "Annotate a handler parameter with a Pydantic model to receive a validated JSON body. Send JSON with Content-Type: application/json.",
+        filename: "main.py",
+        code: `from pydantic import BaseModel\n\nclass StudentCreate(BaseModel):\n    name: str\n    email: str\n\n@app.post("/students")\nasync def create_student(data: StudentCreate):\n    return {"name": data.name, "email": data.email}`,
+        note: 'Try POST /students with {"name": "Ada", "email": "ada@example.com"}.',
+      },
+      {
+        title: "Combine an ID, query parameter, and body",
+        body: "A route can read its path ID, a query option, and a JSON body in the same request. This example returns the parsed values; add your database update logic when needed.",
+        filename: "main.py",
+        code: `class StudentUpdate(BaseModel):\n    name: str\n\n@app.patch("/students/{student_id}")\nasync def update_student(student_id: int, data: StudentUpdate, notify: bool = False):\n    return {\n        "student_id": student_id,\n        "name": data.name,\n        "notify": notify,\n    }`,
+        note: 'Try PATCH /students/12?notify=true with {"name": "Ada"}.',
+      },
+      {
+        title: "Validate schema fields",
+        body: "Use Pydantic field types and constraints to reject invalid input before the handler runs. The generated OpenAPI schema also displays these constraints in Swagger.",
+        filename: "app/schemas.py",
+        code: `from pydantic import BaseModel, Field\n\nclass StudentCreate(BaseModel):\n    name: str = Field(min_length=1, max_length=100)\n    age: int = Field(ge=0)`,
+        note: "Import StudentCreate from app.schemas in your route to use these rules.",
       },
       {
         title: "Add a typed route",
@@ -244,6 +279,226 @@ export const guides: Guide[] = [
     ],
   },
   {
+    id: "requests",
+    group: "Build APIs",
+    title: "Requests",
+    eyebrow: "REQUEST GUIDE",
+    summary: "Read JSON, raw bodies, forms, headers, cookies and URL parameters.",
+    readTime: "6 min",
+    tags: ["request", "body", "json", "form", "headers", "cookies", "query", "path", "httpx"],
+    steps: [
+      {
+        title: "JSON request body",
+        body: "This endpoint expects a JSON request body and an integer item ID in the URL. Send JSON with Content-Type application/json. httpx sets this header when you use json=.",
+        code: `from lenapi import LENAPI, Request
+
+app = LENAPI()
+
+@app.post("/items/{item_id}")
+async def update_item(item_id: int, request: Request):
+    data = await request.json()
+    return {"item_id": item_id, "data": data}
+
+# test_request.py (run separately while the server is running)
+import asyncio
+import httpx
+
+async def main():
+    url = "http://127.0.0.1:8009/items/1"
+    payload = {"name": "lenora", "course": "Python"}
+
+    async with httpx.AsyncClient() as client:
+        response = await client.post(url, json=payload)
+        print(response.status_code)
+        print(response.json())
+
+asyncio.run(main())`,
+      },
+      {
+        title: "Typed and explicit bodies",
+        body: "A Pydantic model parameter validates the request body. Body() accepts arbitrary JSON when you do not need a schema.",
+        code: `from typing import Any
+from pydantic import BaseModel
+from lenapi import Body, LENAPI
+
+app = LENAPI()
+
+class Item(BaseModel):
+    name: str
+
+@app.post("/items")
+def create_item(data: Item):
+    return {"name": data.name}
+
+@app.post("/events")
+def event(data: Any = Body()):
+    return {"received": data}
+
+# Client
+import httpx
+
+print(httpx.post("http://127.0.0.1:8009/items",
+                 json={"name": "lenora"}).json())
+print(httpx.post("http://127.0.0.1:8009/events",
+                 json={"event": "created"}).json())`,
+      },
+      {
+        title: "Raw body and form fields",
+        body: "Read raw bytes with request.body(). Use request.form() for URL-encoded form fields.",
+        code: `from lenapi import LENAPI, Request
+
+app = LENAPI()
+
+@app.post("/raw")
+async def raw(request: Request):
+    body = await request.body()
+    return {"text": body.decode("utf-8")}
+
+@app.post("/form")
+async def form(request: Request):
+    fields = await request.form()
+    return {"name": fields.get("name")}
+
+# Client
+import httpx
+
+print(httpx.post("http://127.0.0.1:8009/raw",
+                 content=b"hello").json())
+print(httpx.post("http://127.0.0.1:8009/form",
+                 data={"name": "lenora"}).json())`,
+      },
+      {
+        title: "Headers and cookies",
+        body: "Read incoming headers by lowercase name and cookies by their name. Avoid logging credentials or session cookies.",
+        code: `from lenapi import LENAPI, Request
+
+app = LENAPI()
+
+@app.get("/preferences")
+def preferences(request: Request):
+    return {
+        "language": request.headers.get("accept-language"),
+        "theme": request.cookies.get("theme"),
+    }
+
+# Client
+import httpx
+
+response = httpx.get("http://127.0.0.1:8009/preferences",
+                     headers={"Accept-Language": "en"},
+                     cookies={"theme": "dark"})
+print(response.json())`,
+      },
+      {
+        title: "Query and path parameters",
+        body: "Typed function arguments are parsed from the path or query string. Request also exposes path_params, query_params, method, path and client_ip.",
+        code: `from lenapi import LENAPI, Request
+
+app = LENAPI()
+
+@app.get("/items/{item_id}")
+def item(item_id: int, limit: int, request: Request):
+    return {
+        "item_id": item_id,
+        "limit": limit,
+        "path_params": request.path_params,
+        "query_params": request.query_params,
+        "method": request.method,
+        "path": request.path,
+        "client_ip": request.client_ip,
+    }
+
+# Client
+import httpx
+
+response = httpx.get("http://127.0.0.1:8009/items/1",
+                     params={"limit": 10})
+print(response.json())`,
+      },
+    ],
+  },
+  {
+    id: "responses",
+    group: "Build APIs",
+    title: "Responses",
+    eyebrow: "RESPONSE GUIDE",
+    summary: "Return validated schemas, status-specific responses and custom HTTP responses.",
+    readTime: "6 min",
+    tags: ["response", "responses", "response_model", "jsonresponse", "status", "schema", "cookies"],
+    steps: [
+      {
+        title: "Schema responses",
+        body: "Use response_model for the default successful response. Declare status-specific schemas with responses. Return a status and body tuple to select the response. The matching schema validates and serializes the body and appears in OpenAPI.",
+        code: `from pydantic import BaseModel
+from lenapi import LENAPI
+
+app = LENAPI()
+
+class UserOutput(BaseModel):
+    name: str
+
+class ErrorOutput(BaseModel):
+    message: str
+
+@app.post("/users", response_model=UserOutput,
+          responses={201: UserOutput, 400: ErrorOutput})
+def create_user(name: str):
+    if not name.strip():
+        return 400, {"message": "Name is required"}
+    return 201, {"name": name}
+
+# Lists and nested Pydantic schemas also work.
+# @app.get("/users", response_model=list[UserOutput])`,
+      },
+      {
+        title: "HTTP responses",
+        body: "JSONResponse accepts JSON content. Response supports text or bytes. FileResponse streams a local file. Raise HTTPException for an HTTP error.",
+        code: `from lenapi import FileResponse, HTTPException, JSONResponse, LENAPI, Response
+
+app = LENAPI()
+
+@app.get("/message")
+def message():
+    return JSONResponse({"message": "Hello"}, status_code=200)
+
+@app.get("/text")
+def text():
+    return Response("Hello", media_type="text/plain")
+
+@app.get("/report")
+def report():
+    return FileResponse("reports/report.pdf", media_type="application/pdf")
+
+@app.get("/missing")
+def missing():
+    raise HTTPException(404, "Resource not found")`,
+      },
+      {
+        title: "Custom response classes",
+        body: "Subclass JSONResponse or Response to reuse a response format. Explicit response objects are sent directly, so declare schemas in responses when you need them documented.",
+        code: `from lenapi import JSONResponse
+
+class ErrorResponse(JSONResponse):
+    def __init__(self, message: str, status_code: int = 400):
+        super().__init__({"message": message}, status_code=status_code)
+
+# In a route
+# return ErrorResponse("Invalid email")`,
+      },
+      {
+        title: "Headers and cookies",
+        body: "Pass headers to a response and use set_cookie or delete_cookie to manage browser cookies.",
+        code: `from lenapi import JSONResponse
+
+response = JSONResponse({"message": "Logged in"}, headers={"X-App": "example"})
+response.set_cookie("session_id", session_id, httponly=True,
+                    secure=True, samesite="lax", max_age=3600)
+# On logout: response.delete_cookie("session_id")
+return response`,
+      },
+    ],
+  },
+  {
     id: "validation",
     group: "Build APIs",
     title: "Request and response schemas",
@@ -278,49 +533,114 @@ export const guides: Guide[] = [
   {
     id: "uploads",
     group: "Build APIs",
-    title: "Image upload and media serving",
+    title: "Images, files and media serving",
     eyebrow: "GUIDE 05 · FILES",
-    summary: "Accept multipart uploads, save public or private files, and serve private files only through authorized routes.",
-    readTime: "6 min",
-    tags: ["upload", "image", "multipart", "media_root", "form data"],
+    summary: "Configure media folders, save uploads and serve private files through protected routes.",
+    readTime: "7 min",
+    tags: ["upload", "image", "file", "multipart", "media_root", "media_url", "private"],
     steps: [
       {
         title: "Configure media storage",
-        body: "MEDIA_ROOT and MEDIA_URL are for files intended to be public. New projects use MEDIA_URL='/' for short URLs such as /<generated-name>.jpg when a file is saved directly into MEDIA_ROOT. PRIVATE_MEDIA_ROOT stores files without a public URL; serve those only from authenticated routes after checking access to the specific record.",
-        code: `# settings.py\nfrom pathlib import Path\nBASE_DIR = Path(__file__).resolve().parent\nMEDIA_ROOT = BASE_DIR / "media"\nMEDIA_URL = "/"  # generated files saved at the root of MEDIA_ROOT\nPRIVATE_MEDIA_ROOT = BASE_DIR / "private_media"`,
+        body: "MEDIA_ROOT is the directory on disk for public files. MEDIA_URL is the URL prefix used to serve them. PRIVATE_MEDIA_ROOT is a separate directory without a public media route.",
+        code: `# settings.py
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent
+MEDIA_ROOT = BASE_DIR / "media"
+MEDIA_URL = "/"
+PRIVATE_MEDIA_ROOT = BASE_DIR / "private_media"`,
+        note: "With MEDIA_URL='/', LenAPI serves files directly inside MEDIA_ROOT at /<filename>. Nested directories are not served by this root setting. If you save into profiles/, set MEDIA_URL='/media/' to serve /media/profiles/<filename>.",
       },
       {
-        title: "Add a profile image to Student",
-        body: "Store the uploaded image path on the existing Student record. Add profile_image to app/models.py and create a migration so the database gets the new column.",
-        code: `# app/models.py — add this field to Student\nprofile_image = model.ImageField(\n    upload_to="profiles",\n    nullable=True,\n)\n\n# Apply the schema change\npython lenora.py migration`,
+        title: "Declare an image or file field",
+        body: "ImageField and FileField store a relative path in the database. upload_to records the preferred folder; pass that folder to save() when saving an UploadFile yourself.",
+        code: `# app/models.py
+from lenapi import model
+
+class Student(model.Model):
+    profile_image = model.ImageField(
+        upload_to="profiles",
+        nullable=True,
+    )
+    document = model.FileField(
+        upload_to="documents",
+        nullable=True,
+    )` ,
+        note: "After adding a field, run python lenora.py migration and python lenora.py migrate.",
       },
       {
-        title: "Accept an image in Swagger and save it to Student",
-        body: "Declare the file as UploadFile = File(...). LenAPI generates the multipart file chooser in Swagger. Save without a directory to write directly under MEDIA_ROOT; store the returned relative filename in Student.profile_image. The generated URL is then /<filename>, without /media/ or a folder segment.",
-        code: `from lenapi import File, UploadFile\nfrom app.models import Student\n\n@app.post("/students/{student_id}/profile-image")\nasync def upload_student_image(\n    student_id: int,\n    image: UploadFile = File(...),\n):\n    student = Student.get_or_404(id=student_id)\n    filename = await image.save()  # MEDIA_ROOT/<generated-name>.jpg\n    student.profile_image = filename\n    student.save()\n\n    return {\n        "student_id": student.id,\n        "profile_image": student.profile_image,\n        "image_url": f"/{filename}",\n    }`,
+        title: "Save an image and update the database",
+        body: "The uploaded bytes are written to disk by image.save(). Assign the returned filename to the model and save the model to persist the path. This example saves at the root of MEDIA_ROOT.",
+        code: `from lenapi import File, LENAPI, UploadFile
+from app.models import Student
+
+app = LENAPI()
+
+@app.post("/students/{student_id}/profile-image")
+async def upload_image(student_id: int, image: UploadFile = File(...)):
+    student = await Student.aget_or_404(id=student_id)
+    filename = await image.save()
+    student.profile_image = filename
+    await student.asave()
+    return {"profile_image": filename, "image_url": f"/{filename}"}`,
+        note: "To use the profiles folder instead, call await image.save('profiles') and store f'profiles/{filename}'. Set MEDIA_URL='/media/' for that example and return f'/media/profiles/{filename}'. The save method returns the filename only.",
       },
       {
-        title: "Create a Student with an uploaded image",
-        body: "For a new record, save the file first and pass its relative filename into Student.create. With MEDIA_URL='/' and no save directory, its public URL is /<filename>.",
-        code: `filename = await image.save()\n\nstudent = Student.create(\n    person_name="Ada",\n    course="Python",\n    profile_image=filename,\n)\n\nreturn {\n    "id": student.id,\n    "person_name": student.person_name,\n    "profile_image": student.profile_image,\n    "image_url": f"/{filename}",\n}`,
+        title: "Save a document",
+        body: "Use type='pdf' for a PDF. The default type is image. Save returns a filename; store the relative folder and filename in the model.",
+        code: `from lenapi import File, LENAPI, UploadFile
+from app.models import Student
+
+app = LENAPI()
+
+@app.post("/students/{student_id}/document")
+async def upload_document(student_id: int, file: UploadFile = File(...)):
+    student = await Student.aget_or_404(id=student_id)
+    filename = await file.save("documents", type="pdf", max_size=5 * 1024 * 1024)
+    student.document = f"documents/{filename}"
+    await student.asave()
+    return {"document": student.document}`,
       },
       {
-        title: "Serve and reference the image",
-        body: "The database stores only the relative filename on Student.profile_image; the upload bytes live under MEDIA_ROOT. With MEDIA_URL='/', LenAPI serves a matching top-level file at /<filename> and lets normal routes continue when no file exists. Files saved into subdirectories retain those path segments.",
-        code: `# Example database value on Student.profile_image\n7bcbf310be6a4ca88dd810807da8a95a.jpg\n\n# Public URL returned by the endpoint\n/7bcbf310be6a4ca88dd810807da8a95a.jpg`,
-        note: "Image saves validate JPEG, PNG, GIF, WebP, and BMP signatures. This checks format consistency; it is not malware scanning. Use save('documents', type='pdf') for PDFs, type='doc' for DOC/DOCX, or type=None for any file. Names are sanitized and existing files are never overwritten. Set MEDIA_URL='/media/' to retain the conventional prefixed route, or use save('profiles') if you want a folder in the URL. Configure a reverse proxy or object storage for production-scale media delivery.",
+        title: "Upload save options",
+        body: "All options after directory are keyword-only. File sizes are measured in bytes. Existing files are never overwritten.",
+        code: `filename = await file.save(
+    "documents",                 # relative to the media root
+    type="pdf",                  # image (default), pdf, doc, file, or None
+    keep_filename=True,          # retain sanitized original filename
+    private=True,                # use PRIVATE_MEDIA_ROOT
+    max_size=5 * 1024 * 1024,     # 5 MiB
+)`,
+        note: "Use type='file' for non-image files, type='doc' for DOC/DOCX, or type=None for any extension. PDF and Word signatures are checked. Filename retention can fail if the file already exists.",
       },
       {
-        title: "Save a private image",
-        body: "Pass private=True to save beneath PRIVATE_MEDIA_ROOT. Store its relative path in a dedicated model field. Public media URLs cannot serve this file.",
-        code: `# app/models.py — add a separate field for private files\nprivate_profile_image = model.ImageField(\n    upload_to="profiles",\n    nullable=True,\n)\n\n# main.py\nfrom lenapi import Depends, File, HTTPException, UploadFile\nfrom app.models import Student\n\n@app.post(\n    "/students/{student_id}/private-image",\n    auth=app.authenticator,\n)\nasync def upload_private_student_image(\n    student_id: int,\n    image: UploadFile = File(...),\n    identity=Depends(app.authenticator),\n):\n    student = Student.get_or_404(id=student_id)\n    if not can_edit_student(identity, student):\n        raise HTTPException(404, "Not found")\n\n    filename = await image.save("profiles", private=True)\n    student.private_profile_image = f"profiles/{filename}"\n    student.save()\n    return {"student_id": student.id, "saved": True}`,
-        note: "Keep private and public file paths in separate fields so the application does not accidentally return a private path as a public media URL. Never take the path passed to private_file directly from a request parameter; load it from the authorized record. Add malware scanning if your threat model requires it.",
-      },
-      {
-        title: "Serve a private image after authorization",
-        body: "Protect the route with the application's authenticator, then check record ownership or another access rule before calling app.private_file. The helper enforces private-root path containment, disables caching, and sends non-image files as downloads. It does not decide whether a caller may access a record.",
-        code: `from lenapi import Depends, HTTPException\n\n@app.get(\n    "/students/{student_id}/private-image",\n    auth=app.authenticator,\n)\ndef private_student_image(\n    student_id: int,\n    identity=Depends(app.authenticator),\n):\n    student = Student.get_or_404(id=student_id)\n\n    # Implement this check using your identity format and ownership model.\n    if not can_view_student(identity, student):\n        raise HTTPException(404, "Not found")\n\n    if not student.private_profile_image:\n        raise HTTPException(404, "Not found")\n    return app.private_file(student.private_profile_image, inline=True)`,
-        note: "Use the same ownership check on upload and download routes. Returning 404 for inaccessible records avoids confirming that another user's file exists.",
+        title: "Save and serve a private image",
+        body: "Private files have no public MEDIA_URL. Protect both upload and download routes with authentication and check access to the specific record. This example assumes the session identity contains the student's user_id.",
+        code: `from lenapi import Depends, File, HTTPException, LENAPI, UploadFile, session_auth
+from app.models import Student
+
+app = LENAPI()
+session = session_auth(cache=app.cache)
+
+@app.post("/students/{student_id}/private-image", auth=session)
+async def upload_private(student_id: int, image: UploadFile = File(...), identity=Depends(session)):
+    if str(identity.get("user_id")) != str(student_id):
+        raise HTTPException(404, "Not found")
+    student = await Student.aget_or_404(id=student_id)
+    filename = await image.save("profiles", private=True)
+    student.private_image = f"profiles/{filename}"
+    await student.asave()
+    return {"saved": True}
+
+@app.get("/students/{student_id}/private-image", auth=session)
+async def read_private(student_id: int, identity=Depends(session)):
+    if str(identity.get("user_id")) != str(student_id):
+        raise HTTPException(404, "Not found")
+    student = await Student.aget_or_404(id=student_id)
+    if not student.private_image:
+        raise HTTPException(404, "Not found")
+    return app.private_file(student.private_image, inline=True)`,
+        note: "inline=True displays supported raster images in the browser. inline=False (the default) sends a download attachment. Non-image files are sent as attachments even with inline=True. Add private_image = model.ImageField(upload_to='profiles', nullable=True) to Student and migrate. Configure login to create the session with the matching user_id. app.private_file checks the path but does not authenticate or authorize the caller itself.",
       },
     ],
   },
@@ -340,13 +660,21 @@ export const guides: Guide[] = [
       },
       {
         title: "Choose appropriate field types",
-        body: "Fields include AutoField, IntegerField, PositiveIntegerField, BigIntegerField/BigIntField, PositiveBigIntegerField, StringField, TextField, EmailField, PhoneField, IPField, URLField, BooleanField, FloatField, DecimalField, DateField, TimeField, DateTimeField, DurationField, JSONField/Json, UUIDField, ImageField, FileField, FileImageField, ForeignKeyField, OneToOneField, OneToManyField, and ManyToManyField. Most fields default to nullable=True and blank=True; null= is supported as an alias for nullable=. BooleanField defaults to True. JSONField stores JSON-compatible dictionaries, lists, strings, numbers, booleans, or null. Use a factory such as default=dict for mutable defaults.",
-        code: `class ExamResult(model.Model):\n    score = model.DecimalField(max_digits=6, decimal_places=2)\n    details = model.Json(default=dict)\n    is_published = model.BooleanField(default=False, nullable=False)\n\nresult = ExamResult.create(\n    score=92.50,\n    details={"course": "Python", "attempt": 1},\n    is_published=True,\n)`,
+        body: "LenAPI fields are organized into three groups. Most fields default to nullable=True and blank=True. null= is an alias for nullable=. BooleanField defaults to True. JSONField stores JSON-compatible values; use a factory such as default=dict for mutable defaults.",
+        list: [
+          "Basic fields — AutoField, IntegerField, PositiveIntegerField, BigIntegerField/BigIntField, PositiveBigIntegerField, StringField, TextField, EmailField, PhoneField, IPField, URLField, BooleanField, FloatField, DecimalField, JSONField/Json, UUIDField.",
+          "Date, time and media fields — DateField, TimeField, DateTimeField, DurationField, ImageField, FileField, FileImageField.",
+          "Relationship fields — ForeignKeyField, OneToOneField, OneToManyField, ManyToManyField.",
+        ],
+        code: `class ExamResult(model.Model):
+    score = model.DecimalField(max_digits=6, decimal_places=2)
+    details = model.Json(default=dict)
+    is_published = model.BooleanField(default=False, nullable=False)`,
         note: "LenAPI validates values for EmailField, PhoneField, IPField, URLField, UUIDField, and positive integer fields when a model is saved. Keep Pydantic request schemas as the API boundary: they validate and document request input before database logic runs.",
       },
       {
         title: "Validate model values and customize errors",
-        body: "Email, international phone number, IP, URL, UUID, and nonnegative integer fields are validated when save() or asave() is called. A validation failure raises HTTP 422. Phone values must start with + and contain no more than 18 characters. IPField accepts IPv4 and IPv6. Customize a validation message with error_messages; unique is available for unique columns.",
+        body: "Email, phone, IP, URL, UUID, and nonnegative integer fields are validated when save() or asave() is called. A validation failure raises HTTP 422. PhoneField accepts international numbers beginning with + or local numbers beginning with 0. IPField accepts IPv4 and IPv6. Customize validation messages with error_messages; unique is available for unique columns.",
         code: `class Customer(model.Model):
     email = model.EmailField(
         unique=True,
@@ -365,30 +693,47 @@ export const guides: Guide[] = [
 # Positive* fields also have a database CHECK constraint, protecting direct SQL writes.`,
       },
       {
+        title: "Restrict phone country codes",
+        body: "Without countries, PhoneField accepts international numbers from all country codes and supported local numbers beginning with 0. Set countries to restrict international calling codes. With an allowlist, numbers must include the + country code because local numbers do not identify their country.",
+        code: `from lenapi import model
+
+class Customer(model.Model):
+    any_country_phone = model.PhoneField()
+    phone = model.PhoneField(
+        countries=["+234", "+233"],
+        nullable=False,
+        error_messages={"phone": "Use a Nigerian or Ghanaian calling code"},
+    )
+
+# any_country_phone accepts +447911123456 and 08099999999.
+# phone accepts +2348099448550 and +233241234567.
+# phone rejects +447911123456 and 08099999999.`,
+        note: "Country codes can be shared by multiple countries. The allowlist checks the calling-code prefix and number format, not the subscriber's location.",
+      },
+      {
         title: "Use date, time, and duration fields",
         body: "DateField, TimeField, and DateTimeField default to the current UTC date/time when no explicit default is supplied. Set auto_add_now=False to opt out. DurationField stores a fixed datetime.timedelta; calendar months and years need calendar-aware date arithmetic.",
-        code: `from datetime import datetime, timezone
-from lenapi import model
+        code: `from lenapi import model
 
 class Subscription(model.Model):
     started_at = model.DateTimeField()
     started_on = model.DateField()
     reminder_at = model.TimeField()
-    trial_length = model.DurationField(weeks=1)
-
-subscription = Subscription.create()
-expires_at = datetime.now(timezone.utc) + subscription.trial_length
-# weeks=1 stores datetime.timedelta(days=7), then add it to a start time.`,
+    trial_length = model.DurationField(weeks=1)`,
       },
       {
-        title: "Use unique fields and unique lookups",
-        body: "Set unique=True on a field when the database must reject duplicate values. LenAPI assigns a stable constraint name automatically, so an explicit name is not required. Model.get.unique('field') is a lookup projection that returns only the chosen field; it does not create a database constraint. Use a unique field such as username or email when you need the database to guarantee one matching record.",
-        code: `from lenapi import model\n\nclass Student(model.Model):\n    username = model.StringField(max_length=120, unique=True)\n    person_name = model.StringField(max_length=120)\n\n# Full row: get() returns the one matching model instance, or None.\nstudent = Student.get(username="ada").get()\n\n# Project only person_name; this is a query projection.\nname = Student.get.unique("person_name").get(username="ada")`,
+        title: "Declare unique fields",
+        body: "Set unique=True on a field when the database must reject duplicate values. LenAPI assigns a stable constraint name automatically.",
+        code: `from lenapi import model
+
+class Student(model.Model):
+    username = model.StringField(max_length=120, unique=True)
+    person_name = model.StringField(max_length=120)`,
         note: "For an explicitly named SQL constraint, use model.UniqueConstraint in __table_args__ and omit unique=True on that field. Explicit names are optional.",
       },
       {
-        title: "Name database constraints",
-        body: "Constraint names are optional in model declarations. LenAPI generates stable names for unique and foreign-key constraints, so ordinary unique=True and ForeignKeyField declarations work without a name, including during SQLite batch migrations. Set __table_args__ or ForeignKeyField.constraint_name only when you need to choose the exact database name; omit unique=True on a field when declaring its explicit UniqueConstraint.",
+        title: "Name database constraints and relationships",
+        body: "Constraint names are optional. LenAPI generates stable names for unique and foreign-key constraints. Use constraint_name on ForeignKeyField to choose the database constraint name, or __table_args__ with UniqueConstraint for a named unique constraint. relation_name names the forward attribute (enrollment.student). related_name names the reverse collection (student.enrollments). These names do not change the database constraint name.",
         code: `class Student(model.Model):
     # No explicit constraint name is needed here.
     phone = model.PhoneField(max_length=32, nullable=False, unique=True)
@@ -403,9 +748,38 @@ class StudentWithNamedPhone(model.Model):
 class Enrollment(model.Model):
     student_id = model.ForeignKeyField(
         "student.id",
+        relation_name="student",
+        related_name="enrollments",
         # Optional: set this only when you want an exact foreign-key name.
         constraint_name="fk_enrollment_student_id_student",
     )`,
+      },
+      {
+        title: "Reference a foreign key by class or string",
+        body: "Pass a model class when it is already defined. Pass a table.column string when the target is declared later or imported separately. Both declare a foreign key. relation_name names the forward attribute and related_name names the reverse collection.",
+        code: `from lenapi import model
+
+class Student(model.Model):
+    name = model.StringField(max_length=120)
+
+# Class reference
+class Enrollment(model.Model):
+    student_id = model.ForeignKeyField(
+        Student,
+        relation_name="student",
+        related_name="enrollments",
+        model=model.PROTECT,
+    )
+
+# String reference
+class Application(model.Model):
+    student_id = model.ForeignKeyField(
+        "student.id",
+        relation_name="student",
+        related_name="applications",
+        model=model.PROTECT,
+    )`,
+        note: "Student identifies the Python model and its primary key. The string student.id identifies the target table and column. Use constraint_name separately if you need a specific database constraint name.",
       },
       {
         title: "Set delete behavior on foreign keys",
@@ -414,7 +788,7 @@ class Enrollment(model.Model):
       },
       {
         title: "Define one-to-one and one-to-many relationships",
-        body: "One-to-one and one-to-many both use foreign keys, but their cardinality differs. OneToOneField places a unique foreign key on the dependent model, so each learner has at most one profile. For one-to-many, the child declares a ForeignKeyField and the parent declares OneToManyField(child_model, foreign_key='child_fk_field') to expose the collection. Use special() or aspecial() to resolve a foreign key or one-to-one relation; use batch()/abatch() to eager-load one-to-many collections.",
+        body: "OneToOneField places a unique foreign key on the dependent model, so each learner has at most one profile. For one-to-many, the child declares a ForeignKeyField and the parent declares OneToManyField(child_model, foreign_key='child_fk_field') to expose the collection. This example uses string references so the models can refer to classes declared later.",
         code: `class Classroom(model.Model):
     name = model.StringField(max_length=120)
     learners = model.OneToManyField("Learner", foreign_key="classroom_id")
@@ -428,28 +802,43 @@ class LearnerProfile(model.Model):
     learner_id = model.OneToOneField(
         "learner.id", nullable=False, model=model.CASCADE
     )
-    biography = model.TextField(default="")
-
-# Foreign key: resolve one learner's classroom (sync).
-learner = Learner.get(id=1).special("classroom_id")
-classroom = learner.classroom_id  # Classroom instance, or None
-
-# One-to-many: batch-load the classroom collection.
-classrooms = Classroom.filter(id=classroom.id).batch("learners").all()
-learners = classrooms[0].learners if classrooms else []
-
-# One-to-one: fetch the learner's single profile.
-profile = LearnerProfile.get(learner_id=learner.id).get()
-
-# Async one-to-many and one-to-one loaders.
-classrooms = await Classroom.afilter(id=classroom_id).batch("learners").all()
-profile = await LearnerProfile.aget(id=profile_id).aspecial("learner_id")`,
+    biography = model.TextField(default="")`,
         note: "OneToOneField creates a unique constraint automatically. The foreign key uses SET NULL here, so classroom_id must be nullable. Run python lenora.py migration after changing these models.",
       },
       {
+        title: "Use model classes for relationship references",
+        body: "When the target class is already defined, pass the class directly. OneToManyField accepts the child class or its class name. ForeignKeyField and OneToOneField accept a class or a table.column string. Define the child first here so Classroom can reference Learner directly.",
+        code: `from lenapi import model
+
+class Learner(model.Model):
+    classroom_id = model.ForeignKeyField(
+        "classroom.id", nullable=True, model=model.SET_NULL
+    )
+
+class Classroom(model.Model):
+    name = model.StringField(max_length=120)
+    learners = model.OneToManyField(
+        Learner, foreign_key="classroom_id"
+    )
+
+class LearnerProfile(model.Model):
+    learner_id = model.OneToOneField(
+        Learner, nullable=False, model=model.CASCADE
+    )
+    biography = model.TextField(default="")`,
+        note: "Use strings for forward references or to avoid circular imports. Use classes when available for clearer references. foreign_key names the child field, such as classroom_id. Choose one declaration per relationship and run python lenora.py migration after changes.",
+      },
+      {
         title: "Connect many-to-many models",
-        body: "ManyToManyField creates an association table included in Alembic migrations. Add related instances, save the owner, and query the collection.",
-        code: `class Course(model.Model):\n    name = model.StringField(max_length=120)\n\nclass Teacher(model.Model):\n    name = model.StringField(max_length=120)\n    courses = model.ManyToManyField("Course")\n\nteacher = Teacher.get_or_404(id=1)\nteacher.courses.add(Course.get_or_404(id=1))\nteacher.save()`,
+        body: "ManyToManyField creates an association table included in Alembic migrations. Declare the related model by class or name.",
+        code: `from lenapi import model
+
+class Course(model.Model):
+    name = model.StringField(max_length=120)
+
+class Teacher(model.Model):
+    name = model.StringField(max_length=120)
+    courses = model.ManyToManyField("Course")`,
       },
     ],
   },
@@ -515,54 +904,698 @@ python lenora.py migration`,
     ],
   },
   {
-    id: "queries",
+    "id": "queries",
+    "group": "Data layer",
+    "title": "Query 1 · The basics",
+    "eyebrow": "MODEL QUERIES · 01",
+    "summary": "Create, retrieve, update and delete model records.",
+    "readTime": "5 min",
+    "tags": [
+      "query",
+      "the basics"
+    ],
+    "steps": [
+      {
+        "title": "Create and update",
+        "body": "Create returns a saved instance. Change its fields and save it.",
+        "code": `# Sync
+student = Student.create(name="Ada")
+student.name = "Ada Lovelace"
+student.save()
+
+# Async
+student = await Student.acreate(name="Ada")
+student.name = "Ada Lovelace"
+await student.asave()`
+      },
+      {
+        "title": "Get one or all",
+        "body": "A single lookup returns None when missing. The 404 helpers raise an HTTP 404.",
+        "code": `student = Student.get(id=1).get()
+student = Student.get_or_404(id=1)
+students = Student.get.all(limit=20)
+
+student = await Student.aget(id=1)
+student = await Student.aget_or_404(id=1)
+students = await Student.aget.all(limit=20)`
+      },
+      {
+        "title": "Check and delete",
+        "body": "Use a single lookup or filtered query for deletion.",
+        "code": `exists = Student.get(id=1).exists()
+exists = await Student.aget(id=1).exists()
+
+Student.get(id=1).delete()
+await Student.afilter(id=1).delete()`,
+        "note": "Model.all().delete() drops the table. Use a filtered query to delete rows."
+      },
+      {
+        "title": "Create or update",
+        "body": "Lookup fields identify the record. Defaults supply the values to create or update.",
+        "code": `student, created = Student.get_or_create(
+    name="Ada", defaults={"email": "ada@example.com"}
+)
+student, created = await Student.aget_or_create(
+    name="Ada", defaults={"email": "ada@example.com"}
+)`
+      }
+      ,{
+        "title": "Update or delete with a 404",
+        "body": "These helpers raise 404 if the lookup does not match. create_update() creates a missing record or applies defaults to an existing record.",
+        "code": `student = Student.update_or_404(defaults={"name": "Ada"}, id=1)
+student = await Student.aupdate_or_404(defaults={"name": "Ada"}, id=1)
+
+Student.delete_or_404(id=1)
+await Student.adelete_or_404(id=1)
+
+student = Student.create_update(email="ada@example.com", defaults={"name": "Ada"})
+student = await Student.acreate_update(email="ada@example.com", defaults={"name": "Ada"})`
+      }
+    ]
+  },
+  {
+    id: "query-filters",
     group: "Data layer",
-    title: "CRUD, search, and pagination",
-    eyebrow: "GUIDE 08 · MODEL QUERIES",
-    summary: "Create records, perform unique lookups, filter and search collections, aggregate values, and paginate results.",
-    readTime: "8 min",
-    tags: ["crud", "get", "filter", "search", "count", "aggregate", "pagination", "save", "delete"],
+    title: "Query 2 · Filters",
+    eyebrow: "MODEL QUERIES · 02",
+    summary: "Filter records, select fields and sort results in sync and async queries.",
+    readTime: "10 min",
+    tags: ["query", "filters", "values", "ascending", "descending", "order", "async"],
     steps: [
       {
-        title: "Create and save a record",
-        body: "Use Model.create(...) for synchronous code; it inserts, commits, refreshes, and returns the model instance. For async routes, await Model.acreate(...). You can also instantiate directly, then call save() or await asave() after changing fields.",
-        code: `# Sync\nstudent = Student.create(person_name="Ada", course="Python")\nstudent.course = "Databases"\nstudent.save()\n\n# Async\nstudent = await Student.acreate(person_name="Ada", course="Python")\nstudent.course = "Databases"\nawait student.asave()`,
+        title: "Example model",
+        body: "The examples use these fields. Import Student from your app.models in a configured LenAPI project.",
+        code: `from lenapi import model
+
+class Student(model.Model):
+    name = model.StringField(max_length=120)
+    email = model.EmailField(nullable=True)
+    age = model.IntegerField()
+    course = model.StringField(max_length=120)
+    is_active = model.BooleanField(default=True)`,
       },
       {
-        title: "Get all rows or one row",
-        body: "For a synchronous list use Model.get.all(); the matching async manager call is await Model.aget.all(). For a filtered async list use await Model.afilter(...).all(). To fetch one row, use Model.get(id=...).get() or await Model.aget(id=...). Single-row lookups return None when no row matches; use the sync *_or_404 helper or raise HTTPException in an async route.",
-        code: `# All rows: full model instances\nstudents = Student.get.all()\nasync_students = await Student.aget.all()\n\n# One row by id\nstudent = Student.get(id=1).get()\nasync_student = await Student.aget(id=1)\n\n# Check whether a row exists\nexists = Student.get(id=1).exists()\nasync_exists = await Student.aget(id=1).exists()`,
+        title: "Exact matches and multiple conditions",
+        body: "Keyword conditions are combined with AND. An unadorned field uses equality.",
+        code: `# Sync
+students = Student.filter(course="Python").all()
+students = Student.filter(course="Python", is_active=True).all()
+
+# Async
+students = await Student.afilter(course="Python", is_active=True).all()`,
       },
       {
-        title: "Fetch related rows with sync and async loaders",
-        body: "Use special() for foreign-key or one-to-one relationships, many() for many-to-many collections, and batch() for one-to-many collections. Query builders support filter(...).special(...).all() and get.all().special(...); async query builders support filter(...).special(...).all(), and already retrieved async lists can use aspecial(), amany(), or abatch(). These loaders batch related rows instead of issuing one lookup per parent.",
-        code: `# Relationship declarations\nclass Classroom(model.Model):\n    learners = model.OneToManyField("Learner", foreign_key="classroom_id")\n\nclass Learner(model.Model):\n    classroom_id = model.ForeignKeyField(Classroom, relation_name="classroom")\n    tags = model.ManyToManyField("Tag", related_name="learners")\n\nclass LearnerProfile(model.Model):\n    learner_id = model.OneToOneField(Learner, relation_name="learner")\n\n# Sync foreign key and one-to-one loaders\nlearners = Learner.filter(id=1).special("classroom_id").all()\nclassroom = learners[0].classroom if learners else None\nall_learners = Learner.get.all().special("classroom")\nprofile = LearnerProfile.get(id=1).special("learner_id")\n\n# Sync collection loaders\nclassrooms = Classroom.filter(id=1).batch("learners").all()\nlearners_in_room = classrooms[0].learners if classrooms else []\nlearners_with_tags = Learner.get.all().many("tags")\n\n# Async filtered query loaders\nlearners = await Learner.afilter(id=1).special("classroom").all()\nclassrooms = await Classroom.afilter(id=1).batch("learners").all()\n\n# Async all-row loaders\nall_learners = await Learner.aget.all()\nall_learners = await all_learners.aspecial("classroom_id")\nall_learners = await all_learners.amany("tags")\nall_classrooms = await Classroom.aget.all()\nall_classrooms = await all_classrooms.abatch("learners")`,
-        note: "Declare relationships in app/models.py and run python lenora.py migration. Async loading requires ACTIVATE_ASYNC = True and the matching async database driver.",
+        title: "Compare numbers",
+        body: "Use comparison suffixes on a field name.",
+        code: `adults = Student.filter(age__gte=18).all()
+younger = Student.filter(age__lt=18).all()
+range_rows = Student.filter(age__gte=18, age__lte=30).all()
+different = Student.filter(age__ne=20, age__gt=18).all()
+
+adults = await Student.afilter(age__gte=18).all()`,
       },
       {
-        title: "Select only the columns you need",
-        body: "Pass column names to Model.get(...), then give lookup filters to .get(...). One selected column returns a scalar; multiple selected columns return a mapping. For async access, select with afilter().values(...) and await .get(...). This only projects query results; it does not change the model or database schema.",
-        code: `# Sync: one column returns a scalar\nname = Student.get("person_name").get(id=1)\n\n# Sync: multiple columns return a mapping\nsummary = Student.get("person_name", "course").get(id=1)\n\n# Async projection\nasync_summary = await Student.afilter().values(\n    "person_name", "course"\n).get(id=1)`,
+        title: "Match text",
+        body: "Text lookups require a string field. The i variants ignore case according to the database's comparison rules.",
+        code: `exact = Student.filter(name__exact="Ada").all()
+same = Student.filter(name__iexact="ada").all()
+contains = Student.filter(name__contains="da").all()
+contains_ci = Student.filter(name__icontains="ada").all()
+starts = Student.filter(name__startswith="Ad").all()
+starts_ci = Student.filter(name__istartswith="ad").all()
+ends = Student.filter(email__endswith=".com").all()
+ends_ci = Student.filter(email__iendswith=".com").all()
+
+rows = await Student.afilter(name__icontains="ada").all()`,
       },
       {
-        title: "Filter, search, and order",
-        body: "filter(**conditions) builds a query and all() executes it. Supported suffixes are exact, iexact, ne, gt, gte, lt, lte, in, notin, contains, icontains, startswith, istartswith, endswith, iendswith, and isnull. Chain values(), order(), limit(), and offset() before execution. Use afilter() and await the terminal operation in async code. search(...) matches every supplied search term; search_any(query, *fields) matches the term in any listed string field.",
-        code: `# Sync: exact and lookup filters, projection and descending order\nstudents = Student.filter(\n    course__icontains="py",\n    id__gte=1,\n).values("person_name", "course").order("-id").all()\n\n# Async equivalent\nasync_students = await Student.afilter(\n    course__icontains="py",\n    id__gte=1,\n).values("person_name", "course").order("-id").all()\n\n# Search all terms, or search one term across fields (OR)\nmatched = Student.search(person_name="ada", course="python").all()\nany_field = Student.search_any("python", "person_name", "course").all()\nasync_matched = await Student.asearch(person_name="ada").all()\nasync_any = await Student.asearch_any(\n    "python", "person_name", "course"\n).all()`,
+        title: "Membership and nulls",
+        body: "Use a list, tuple or set for membership. isnull expects a boolean.",
+        code: `included = Student.filter(course__in=["Python", "Django"]).all()
+excluded = Student.filter(course__notin=["Java"]).all()
+missing = Student.filter(email__isnull=True).all()
+present = Student.filter(email__isnull=False).all()
+
+rows = await Student.afilter(course__in=["Python", "Django"]).all()`,
       },
       {
-        title: "Paginate and return metadata",
-        body: "Pass non-negative limit and offset values to all(), or chain limit() and offset() first. The returned list-like result also exposes total_count, page_count, total_pages, and pagination metadata. These examples declare StudentOutput and a page response schema, then use response_model so Swagger documents the same response shape for sync and async routes.",
-        code: `from typing import Any\nfrom pydantic import BaseModel, ConfigDict\nfrom lenapi import LENAPI\nfrom app.models import Student\n\napp = LENAPI()\n\nclass StudentOutput(BaseModel):\n    model_config = ConfigDict(from_attributes=True)\n    id: int\n    person_name: str | None\n    course: str | None\n\nclass StudentPageOutput(BaseModel):\n    results: list[StudentOutput]\n    pagination: dict[str, Any] | None\n\n# Sync route\n@app.get("/students", response_model=StudentPageOutput)\ndef list_students(limit: int = 20, offset: int = 0):\n    page = Student.filter(course="Python").all(limit=limit, offset=offset)\n    return {\n        "results": [StudentOutput.model_validate(row).model_dump(mode="json")\n                    for row in page],\n        "pagination": page.pagination,\n    }\n\n# Async route\n@app.get("/async/students", response_model=StudentPageOutput)\nasync def list_students_async(limit: int = 20, offset: int = 0):\n    page = await Student.afilter(course="Python").all(\n        limit=limit, offset=offset\n    )\n    return {\n        "results": [StudentOutput.model_validate(row).model_dump(mode="json")\n                    for row in page],\n        "pagination": page.pagination,\n    }`,
+        title: "Select fields with values()",
+        body: "A single selected field returns scalar values. Multiple fields return dictionaries. Without values(), all() returns model instances.",
+        code: `names = Student.filter(is_active=True).values("name").all()
+# Example: ["Ada", "Grace"]
+
+rows = Student.filter(is_active=True).values("name", "email").all()
+# Example: [{"name": "Ada", "email": "ada@example.com"}]
+
+all_fields = Student.filter(course="Python").values().all()
+
+rows = await Student.afilter(is_active=True).values("name", "email").all()`,
       },
       {
-        title: "Aggregate data",
-        body: "Model.count() counts every row; Model.filter(...).count() counts matching rows. Model.aggregate() and filtered-query aggregate() run Count, Sum, Min, Max, or Avg in the database. Name each aggregate result with a keyword. Pass group_by to return one result dictionary per group. Decimal sums and averages return Decimal values.",
-        code: `from lenapi import model\n\nclass Purchase(model.Model):\n    user_id = model.IntegerField(nullable=False)\n    amount = model.DecimalField(max_digits=12, decimal_places=2)\n    status = model.StringField(max_length=20)\n\n# Row counts\ntotal_purchases = Purchase.count()\npaid_count = Purchase.filter(status="paid").count()\n\n# One aggregate dictionary for all matching rows\nspend = Purchase.filter(status="paid").aggregate(\n    total=model.Sum("amount"),\n    lowest=model.Min("amount"),\n    highest=model.Max("amount"),\n    average=model.Avg("amount"),\n    purchases=model.Count(),\n)\n\n# One dictionary per user\nby_user = Purchase.filter(status="paid").aggregate(\n    group_by="user_id",\n    total=model.Sum("amount"),\n    purchases=model.Count(),\n)`,
+        title: "Ascending order",
+        body: "Use order(\"field\") for ascending order. The default direction is ascending.",
+        code: `students = Student.filter(course="Python").order("name").all()
+youngest_first = Student.filter(is_active=True).order("age").all()
+
+students = await Student.afilter(course="Python").order("name").all()`,
       },
       {
-        title: "Delete with intent",
-        body: "Delete a unique record with a get query or delete a filtered set. Model.all().delete() drops a whole table, so use it only when that destructive behavior is explicitly intended.",
-        code: `Student.get(person_name="Ada").delete()\nStudent.filter(course="Old Course").delete()`,
+        title: "Descending order",
+        body: "Prefix the field with a minus sign to sort descending.",
+        code: `students = Student.filter(course="Python").order("-name").all()
+oldest_first = Student.filter(is_active=True).order("-age").all()
+
+students = await Student.afilter(course="Python").order("-age").all()`,
+      },
+      {
+        title: "Combine sorting, selection and filters",
+        body: "Chain order() calls for multiple sort keys. Add a unique field such as id as a tie-breaker for stable pagination.",
+        code: `rows = (
+    Student.filter(is_active=True, age__gte=18)
+    .values("id", "name", "age")
+    .order("-age")
+    .order("id")
+    .all(limit=20, offset=0)
+)
+
+rows = await (
+    Student.afilter(is_active=True, age__gte=18)
+    .values("id", "name", "age")
+    .order("-age")
+    .order("id")
+    .all(limit=20, offset=0)
+)`,
+      },
+      {
+        title: "First match, existence and counts",
+        body: "Execute a query with first(), exists() or count() when you need a single result, a boolean or a count.",
+        code: `student = Student.filter(course="Python").order("id").first()
+exists = Student.filter(course="Python").exists()
+count = Student.filter(course="Python").count()
+
+student = await Student.afilter(course="Python").order("id").first()
+exists = await Student.afilter(course="Python").exists()
+count = await Student.afilter(course="Python").count()`,
+      }
+    ],
+  },
+  {
+    "id": "query-foreign-keys",
+    "group": "Data layer",
+    "title": "Query 3 · Foreign keys",
+    "eyebrow": "MODEL QUERIES · 03",
+    "summary": "Read, change and batch-load foreign-key relationships.",
+    "readTime": "5 min",
+    "tags": [
+      "query",
+      "foreign keys"
+    ],
+    "steps": [
+      {
+        "title": "Declare a foreign key",
+        "body": "The child stores the parent ID. An optional relation_name provides a readable name for special().",
+        "code": `class Student(model.Model):
+    name = model.StringField(max_length=120)
+    course_id = model.ForeignKeyField(
+        Course, relation_name="course", model=model.PROTECT
+    )`
+      },
+      {
+        "title": "Change the parent",
+        "body": "Assign the new parent's ID and save the child.",
+        "code": `student = Student.get_or_404(id=1)
+course = Course.get_or_404(id=2)
+student.course_id = course.id
+student.save()
+
+student = await Student.aget_or_404(id=1)
+course = await Course.aget_or_404(id=2)
+student.course_id = course.id
+await student.asave()`
+      },
+      {
+        "title": "Load related courses",
+        "body": "special() resolves the foreign key. Without relation_name, use course_id in the loader and access the resolved object as course_id.",
+        "code": `student = Student.get(id=1).special("course")
+if student and student.course:
+    print(student.course.title)
+
+students = Student.filter(course_id=2).special("course").all()
+students = Student.get.all().special("course")
+
+student = await Student.aget(id=1).aspecial("course")
+students = await Student.afilter(course_id=2).special("course").all()
+students = await Student.aget.all()
+students = await students.aspecial("course")`
+      }
+    ]
+  },
+  {
+    "id": "query-many-to-many",
+    "group": "Data layer",
+    "title": "Query 4 · Many-to-many",
+    "eyebrow": "MODEL QUERIES · 04",
+    "summary": "Add, remove and replace collection members.",
+    "readTime": "5 min",
+    "tags": [
+      "query",
+      "many-to-many"
+    ],
+    "steps": [
+      {
+        "title": "Declare a collection",
+        "body": "The association table is managed by LenAPI migrations.",
+        "code": `class Course(model.Model):
+    instructors = model.ManyToManyField(Instructor, related_name="courses")`
+      },
+      {
+        "title": "Modify a collection",
+        "body": "Load the collection before changing it. The many-to-many collection is set-like.",
+        "code": `course = Course.get(id=1).get()
+course = Course.filter(id=course.id).many("instructors").all()[0]
+instructor = Instructor.get_or_404(id=2)
+course.instructors.add(instructor)
+course.save()
+
+course.instructors.discard(instructor)
+course.save()
+
+course.instructors = {instructor}  # replace all
+course.save()
+
+course.instructors.clear()  # remove all links
+course.save()`
+      },
+      {
+        "title": "Async replacement and loading",
+        "body": "Use many() on a query or amany() on retrieved async results. Reload after saving before editing the collection again.",
+        "code": `courses = await Course.afilter(id=1).many("instructors").all()
+course = courses[0]
+instructor = await Instructor.aget_or_404(id=2)
+course.instructors = {instructor}
+await course.asave()
+
+# Reload before another change
+course = (await Course.afilter(id=1).many("instructors").all())[0]
+course.instructors.discard(instructor)
+await course.asave()
+
+courses = await Course.aget.all()
+courses = await courses.amany("instructors")`,
+        "note": "Removing a link does not delete the instructor. Assigning an unloaded collection in async code can trigger MissingGreenlet."
+      }
+    ]
+  },
+  {
+    "id": "query-one-to-many",
+    "group": "Data layer",
+    "title": "Query 5 · One-to-many",
+    "eyebrow": "MODEL QUERIES · 05",
+    "summary": "Load children and move them between parents.",
+    "readTime": "5 min",
+    "tags": [
+      "query",
+      "one-to-many"
+    ],
+    "steps": [
+      {
+        "title": "Declare both sides",
+        "body": "The foreign key lives on the child. OneToManyField exposes the reverse collection on the parent.",
+        "code": `class Course(model.Model):
+    students = model.OneToManyField("Student", foreign_key="course_id")
+
+class Student(model.Model):
+    course_id = model.ForeignKeyField(Course, nullable=True)`
+      },
+      {
+        "title": "Load children",
+        "body": "Use batch() for parent collections and abatch() for an already fetched async result.",
+        "code": `courses = Course.filter(id=1).batch("students").all()
+for student in courses[0].students:
+    print(student.name)
+
+courses = await Course.afilter(id=1).batch("students").all()
+courses = await Course.aget.all()
+courses = await courses.abatch("students")`
+      },
+      {
+        "title": "Move or detach a student",
+        "body": "Update the child's foreign key. Detaching requires a nullable field.",
+        "code": `student = Student.get_or_404(id=1)
+student.course_id = 2
+student.save()
+
+student = await Student.aget_or_404(id=1)
+student.course_id = None
+await student.asave()`
+      },
+      {
+      "title": "Move a child through a loaded collection",
+      "body": "Load the destination collection first in async code. Appending the child changes its foreign key when the parent is saved.",
+      "code": `course = Course.filter(id=2).batch("students").all()[0]
+student = Student.get_or_404(id=1)
+course.students.append(student)
+course.save()
+
+course = (await Course.afilter(id=2).batch("students").all())[0]
+student = await Student.aget_or_404(id=1)
+course.students.append(student)
+await course.asave()`
+      }
+    ]
+  },
+  {
+    "id": "query-one-to-one",
+    "group": "Data layer",
+    "title": "Query 6 · One-to-one",
+    "eyebrow": "MODEL QUERIES · 06",
+    "summary": "Create and change a unique related record.",
+    "readTime": "5 min",
+    "tags": [
+      "query",
+      "one-to-one"
+    ],
+    "steps": [
+      {
+        "title": "Declare a profile",
+        "body": "OneToOneField enforces uniqueness on the foreign key.",
+        "code": `class StudentProfile(model.Model):
+    student_id = model.OneToOneField(
+        Student, relation_name="student", model=model.CASCADE
+    )
+    biography = model.TextField(default="")`
+      },
+      {
+        "title": "Create, load and reassign",
+        "body": "A student can have at most one profile. Check the new student's existing profile before reassignment.",
+        "code": `profile = StudentProfile.create(student_id=1, biography="Developer")
+profile = StudentProfile.get(id=profile.id).special("student")
+print(profile.student.name)
+
+profile = await StudentProfile.aget_or_404(id=1)
+profile.student_id = 2
+await profile.asave()
+
+profiles = await StudentProfile.afilter().special("student").all()`
+      }
+    ]
+  },
+  {
+    "id": "query-search",
+    "group": "Data layer",
+    "title": "Query 7 · Search",
+    "eyebrow": "MODEL QUERIES · 07",
+    "summary": "Search text across model fields and paginate matching results.",
+    "readTime": "7 min",
+    "tags": [
+      "query",
+      "search"
+    ],
+    "steps": [
+      {
+        "title": "Search all or any field",
+        "body": "search() combines field terms. search_any() matches a term across any listed field.",
+        "code": `rows = Student.search(name="ada", email="example").all()
+rows = Student.search_any("ada", "name", "email").all()
+rows = await Student.asearch_any("ada", "name", "email").all()`
+      },
+      {
+        title: "Paginate search results",
+        body: "Pass limit and offset to all(). The total count reflects matching records. Order by a stable field so results stay consistent between pages.",
+        code: `# Sync
+page = Student.search_any("ada", "name", "email").order("id").all(
+    limit=20, offset=0
+)
+print(page.pagination)
+
+# Next page
+next_page = Student.search_any("ada", "name", "email").order("id").all(
+    limit=20, offset=20
+)`
+      },
+      {
+        title: "Async search with pagination",
+        body: "Await all() after building the search. Use next_offset and previous_offset from the pagination metadata to navigate.",
+        code: `page = await Student.asearch_any("ada", "name", "email").order("id").all(
+    limit=20, offset=0
+)
+metadata = page.pagination
+next_offset = metadata["next_offset"]
+previous_offset = metadata["previous_offset"]
+
+if next_offset is not None:
+    next_page = await Student.asearch_any(
+        "ada", "name", "email"
+    ).order("id").all(limit=20, offset=next_offset)`
+      },
+      {
+        title: "Return a paginated search endpoint",
+        body: "Accept the search term, limit and offset as query parameters. Return the matching records and pagination metadata.",
+        code: `@app.get("/students/search")
+async def search_students(q: str, limit: int = 20, offset: int = 0):
+    page = await Student.asearch_any(q, "name", "email").order("id").all(
+        limit=limit, offset=offset
+    )
+    return {
+        "results": [{"id": row.id, "name": row.name, "email": row.email}
+                    for row in page],
+        "pagination": page.pagination,
+    }`
+
+      },
+      {
+        title: "Search specific fields",
+        body: "Use search() to require each supplied field term to match. Pagination works the same way.",
+        code: `page = Student.search(name="ada", course="Python").order("id").all(
+    limit=10, offset=0
+)
+page = await Student.asearch(name="ada", course="Python").order("id").all(
+    limit=10, offset=10
+)`
+      }
+    ]
+  },
+  {
+    "id": "query-pagination",
+    "group": "Data layer",
+    "title": "Query 8 · Pagination",
+    "eyebrow": "MODEL QUERIES · 08",
+    "summary": "Limit results and return page metadata.",
+    "readTime": "5 min",
+    "tags": [
+      "query",
+      "pagination"
+    ],
+    "steps": [
+      {
+        title: "Paginate all records",
+        body: "Use get().all() or get.all() to paginate the full model. Both return a list-like page with pagination metadata when limit or offset is supplied.",
+        code: `# Sync
+page = Student.get().order("id").all(limit=20, offset=0)
+
+# Equivalent shortcut
+page = Student.get.all(limit=20, offset=0)
+
+print(page.pagination)
+if page.pagination["has_next"]:
+    next_page = Student.get.all(
+        limit=20, offset=page.pagination["next_offset"]
+    )`
+      },
+      {
+        title: "Async pagination for all records",
+        body: "Await all() on the async manager or query. Order by a stable field when navigating pages.",
+        code: `page = await Student.aget().order("id").all(limit=20, offset=0)
+
+# Equivalent shortcut
+page = await Student.aget.all(limit=20, offset=0)
+
+previous_offset = page.pagination["previous_offset"]
+next_offset = page.pagination["next_offset"]`
+      },
+      {
+        "title": "Paginate results",
+        "body": "Pass limit and offset to all(). The result includes pagination metadata.",
+        "code": `page = Student.filter(is_active=True).order("id").all(limit=20, offset=0)
+print(page.pagination["next_offset"], page.pagination["previous_offset"])
+
+# Async
+page = await Student.afilter(is_active=True).order("id").all(limit=20, offset=20)
+# In a route, return the page and its metadata
+return {"results": page, "pagination": page.pagination}`
+      }
+    ]
+  },
+  {
+    id: "query-aggregation",
+    group: "Data layer",
+    title: "Query 9 · Aggregation",
+    eyebrow: "MODEL QUERIES · 09",
+    summary: "Count, sum and summarize records with sync and async queries.",
+    readTime: "8 min",
+    tags: ["query", "aggregation", "Count", "Sum", "Avg", "Min", "Max", "StdDev", "Variance"],
+    steps: [
+      {
+        title: "Available aggregation functions",
+        body: "LenAPI supports seven aggregation functions through model.",
+        list: [
+          "Count() counts rows; Count(\"field\") counts non-null values.",
+          "Sum(\"field\") adds numeric values.",
+          "Avg(\"field\") calculates the average.",
+          "Min(\"field\") returns the smallest value.",
+          "Max(\"field\") returns the largest value.",
+          "StdDev(\"field\") returns the population standard deviation.",
+          "Variance(\"field\") returns the population variance."
+        ],
+        note: "StdDev and Variance require numeric fields and ignore null values. An empty result returns None. SQLite uses floating-point arithmetic, which may lose precision for closely spaced large values."
+      },
+      {
+        title: "Count records",
+        body: "Count the full model or count only rows matching a filter.",
+        code: `from lenapi import model
+
+total = Student.count()
+active = Student.filter(is_active=True).count()
+total_async = await Student.acount()
+active_async = await Student.afilter(is_active=True).count()`
+      },
+      {
+        title: "Sum and average",
+        body: "Name each result using a keyword argument to aggregate().",
+        code: `summary = Purchase.filter(status="paid").aggregate(
+    total=model.Sum("amount"),
+    average=model.Avg("amount"),
+    purchases=model.Count(),
+)
+
+summary = await Purchase.afilter(status="paid").aggregate(
+    total=model.Sum("amount"),
+    average=model.Avg("amount"),
+    purchases=model.Count(),
+)
+print(summary["total"], summary["average"])`
+      },
+      {
+        title: "Minimum and maximum",
+        body: "Find the smallest and largest values among matching rows.",
+        code: `range_data = Product.filter(is_active=True).aggregate(
+    lowest=model.Min("price"),
+    highest=model.Max("price"),
+)
+
+range_data = await Product.afilter(is_active=True).aggregate(
+    lowest=model.Min("price"),
+    highest=model.Max("price"),
+)`
+      },
+      {
+        title: "Standard deviation and variance",
+        body: "Use population statistics to measure the spread of numeric values. Both functions work with filtered, grouped and async queries.",
+        code: `from lenapi import model
+
+stats = ExamResult.filter(course_id=1).aggregate(
+    average=model.Avg("score"),
+    deviation=model.StdDev("score"),
+    variance=model.Variance("score"),
+)
+
+stats = await ExamResult.afilter(course_id=1).aggregate(
+    deviation=model.StdDev("score"),
+    variance=model.Variance("score"),
+)
+
+by_course = await ExamResult.afilter().aggregate(
+    group_by="course_id",
+    deviation=model.StdDev("score"),
+    variance=model.Variance("score"),
+)`
+      },
+      {
+        title: "Group results",
+        body: "Use group_by to return one dictionary per group.",
+        code: `groups = Purchase.filter(status="paid").aggregate(
+    group_by="user_id",
+    total=model.Sum("amount"),
+    purchases=model.Count(),
+)
+
+groups = await Purchase.afilter(status="paid").aggregate(
+    group_by="user_id",
+    total=model.Sum("amount"),
+    purchases=model.Count(),
+)`
+      },
+      {
+        title: "One aggregation at a time",
+        body: "Each named result is returned in a dictionary.",
+        code: `from lenapi import model
+
+count = await Purchase.afilter(status="paid").aggregate(total=model.Count())
+total = await Purchase.afilter(status="paid").aggregate(total=model.Sum("amount"))
+average = await Purchase.afilter(status="paid").aggregate(average=model.Avg("amount"))
+minimum = await Purchase.afilter(status="paid").aggregate(minimum=model.Min("amount"))
+maximum = await Purchase.afilter(status="paid").aggregate(maximum=model.Max("amount"))
+deviation = await Purchase.afilter(status="paid").aggregate(deviation=model.StdDev("amount"))
+variance = await Purchase.afilter(status="paid").aggregate(variance=model.Variance("amount"))`
+      },
+      {
+        title: "Multiple aggregations",
+        body: "Calculate several statistics in one query. The synchronous version uses filter().",
+        code: `result = await Purchase.afilter(status="paid").aggregate(
+    total_purchases=model.Count(),
+    total_amount=model.Sum("amount"),
+    average_amount=model.Avg("amount"),
+    minimum_amount=model.Min("amount"),
+    maximum_amount=model.Max("amount"),
+    deviation=model.StdDev("amount"),
+    variance=model.Variance("amount"),
+)
+
+result = Purchase.filter(status="paid").aggregate(
+    total_purchases=model.Count(),
+    total_amount=model.Sum("amount"),
+    average_amount=model.Avg("amount"),
+    minimum_amount=model.Min("amount"),
+    maximum_amount=model.Max("amount"),
+    deviation=model.StdDev("amount"),
+    variance=model.Variance("amount"),
+)`
+      },
+      {
+        title: "Group by multiple fields",
+        body: "Pass a list of field names to group by more than one field.",
+        code: `groups = await Purchase.afilter(status="paid").aggregate(
+    group_by=["user_id", "currency"],
+    total_amount=model.Sum("amount"),
+    total_purchases=model.Count(),
+)
+
+for group in groups:
+    print(group["user_id"], group["currency"], group["total_amount"])`
+      },
+      {
+        title: "Aggregate all records",
+        body: "Call aggregate() or aaggregate() on the model to include every row.",
+        code: `result = Purchase.aggregate(
+    total_amount=model.Sum("amount"),
+    total_purchases=model.Count(),
+)
+
+result = await Purchase.aaggregate(
+    total_amount=model.Sum("amount"),
+    total_purchases=model.Count(),
+)`
+      },
+      {
+        title: "Aggregate different fields",
+        body: "Named aggregates can reference different numeric fields in the same query.",
+        code: `result = await Student.afilter(is_active=True).aggregate(
+    total_students=model.Count(),
+    average_age=model.Avg("age"),
+    youngest=model.Min("age"),
+    oldest=model.Max("age"),
+    age_deviation=model.StdDev("age"),
+)`
       },
     ],
   },
@@ -633,7 +1666,7 @@ python lenora.py migration`,
       {
         title: "Use the async document methods",
         body: "Set ACTIVATE_ASYNC = True before constructing LENAPI, then await MongoDocument's async methods. The method names are acreate, aget, afilter, aall, asave, and adelete. Do not call the synchronous variants from an async handler when you want non-blocking MongoDB I/O.",
-        code: `# settings.py\nACTIVATE_ASYNC = True\n\n# Async routes\n@app.post("/async/students")\nasync def create_student_async(data: StudentInput):\n    student = await Student.acreate(**data.model_dump())\n    return student.model_dump(mode="json")\n\n@app.get("/async/students/{student_id}")\nasync def get_student_async(student_id: str):\n    student = await Student.aget(id=student_id)\n    if student is None:\n        raise HTTPException(404, "Student not found")\n    return student.model_dump(mode="json")\n\n@app.get("/async/students")\nasync def list_students_async(course: str | None = None):\n    students = await Student.afilter(course=course) if course else await Student.aall()\n    return [student.model_dump(mode="json") for student in students]\n\n@app.put("/async/students/{student_id}")\nasync def update_student_async(student_id: str, data: StudentInput):\n    student = await Student.aget(id=student_id)\n    if student is None:\n        raise HTTPException(404, "Student not found")\n    student.name = data.name\n    student.course = data.course\n    await student.asave()\n    return student.model_dump(mode="json")\n\n@app.delete("/async/students/{student_id}")\nasync def delete_student_async(student_id: str):\n    student = await Student.aget(id=student_id)\n    if student is None:\n        raise HTTPException(404, "Student not found")\n    await student.adelete()\n    return {"deleted": True, "id": student_id}`,
+        code: `# settings.py\nACTIVATE_ASYNC = True\n\n# Async routes\n@app.post("/async/students")\nasync def create_student_async(data: StudentInput):\n    student = await Student.acreate(**data.model_dump())\n    return student.model_dump(mode="json")\n\n@app.get("/async/students/{student_id}")\nasync def get_student_async(student_id: str):\n    student = await Student.aget(id=student_id)\n    if student is None:\n        raise HTTPException(404, "Student not found")\n    return student.model_dump(mode="json")\n\n@app.get("/async/students")\nasync def list_students_async(course: str | None = None):\n    students = await Student.afilter(course=course).all() if course is not None else await Student.aget.all()\n    return [student.model_dump(mode="json") for student in students]\n\n@app.put("/async/students/{student_id}")\nasync def update_student_async(student_id: str, data: StudentInput):\n    student = await Student.aget(id=student_id)\n    if student is None:\n        raise HTTPException(404, "Student not found")\n    student.name = data.name\n    student.course = data.course\n    await student.asave()\n    return student.model_dump(mode="json")\n\n@app.delete("/async/students/{student_id}")\nasync def delete_student_async(student_id: str):\n    student = await Student.aget(id=student_id)\n    if student is None:\n        raise HTTPException(404, "Student not found")\n    await student.adelete()\n    return {"deleted": True, "id": student_id}`,
       },
       {
         title: "Filter documents, add indexes, and know the limits",
@@ -646,22 +1679,93 @@ python lenora.py migration`,
   {
     id: "authentication",
     group: "Security",
-    title: "Authentication patterns",
-    eyebrow: "GUIDE 10 · AUTHENTICATION",
-    summary: "Choose JWT, API-key, or Basic authentication, then protect the whole app, a router, or an individual endpoint.",
-    readTime: "11 min",
-    tags: ["jwt", "api key", "basic", "session", "bearer", "hmac", "oidc", "security", "async credentials", "single session", "cache", "cookie"],
+    title: "Authentication 1 · JWT",
+    eyebrow: "AUTHENTICATION · JWT",
+    summary: "Configure JWT, issue tokens and protect applications or routers.",
+    readTime: "8 min",
+    tags: ["authentication", "jwt"],
     steps: [
       {
         title: "Select the default authenticator in settings.py",
-        body: "Choose one primary mode for app.authenticator. For quick development, LenAPI uses its built-in User model and its api_key column. You can instead pass your own user_model to authentication(); for custom API-key auth, explicitly provide api_key_field naming the model column that stores the key digest. Authentication does not automatically protect routes or generate login and registration endpoints. ALLOW_MULTIPLE_SESSIONS controls whether a user may keep using credentials from multiple logins; set it to false to accept only the newest JWT login and, when configured on SessionAuth, the newest cookie session.",
+        body: "Choose one primary mode for app.authenticator. For quick development, LenAPI uses its built-in User model and its api_key column. You can instead pass your own user_model to authentication(); for custom API-key auth, explicitly provide api_key_field naming the model column that stores the key digest. Configuring authentication provides an authenticator. Attach it to routes, routers, or the app to require login. Mount auth.router() for JWT token and refresh endpoints, or define a custom login route. Registration is configured separately. ALLOW_MULTIPLE_SESSIONS controls whether a user may keep using credentials from multiple logins; set it to false to accept only the newest JWT login and, when configured on SessionAuth, the newest cookie session.",
         code: `# settings.py\nAUTHENTICATION = "jwt"  # jwt, api_key, basic_login, opaque_bearer, or session\nALLOW_MULTIPLE_SESSIONS = False  # newest JWT login only\n\n# JWT settings are generated with a unique SECRET_KEY.\nTOKEN = {\n    "SECRET_KEY": SECRET_KEY,\n    "LIFETIME_SECONDS": 3600,\n    "REFRESH_LIFETIME_SECONDS": 2592000,\n    "ISSUER": API_TITLE,\n}\n\n# Used only by basic_login. This can be username, email, phone, etc.\nBASIC_AUTH_FIELD = "username"\n\n# app.cache is controlled separately by CACHE_BACKEND:\n# "memory", "database", or "redis". Use a shared backend for multiple workers.`,
       },
       {
-        title: "Protect the whole app, a router, or one route",
-        body: "Pass auth= to LENAPI to require it on all application routes. Router(auth=...) scopes protection to one group, while a route decorator's auth= protects one endpoint. Use Router scope when public registration or token routes share the same app; app-wide auth will also guard those routes.",
-        code: `from lenapi import Depends, LENAPI, Router, authentication\n\n# App-wide: every route registered on this app requires JWT.\nauth = authentication("jwt")\napp = LENAPI(auth=auth)\n\n@app.get("/account")\ndef account(identity=Depends(auth)):\n    return {"identity": identity}\n\n# Or scope to a router using settings.py's selected authenticator:\napp = LENAPI()\napi_auth = app.authenticator\napi = Router(prefix="/api", auth=api_auth)\n\n@api.get("/profile")\ndef profile(identity=Depends(api_auth)):\n    return {"user_id": identity["sub"]}\n\n@api.get("/admin", auth=api_auth)\ndef admin(identity=Depends(api_auth)):\n    return {"identity": identity}\n\napp.include_router(api)`,
-        note: "settings.AUTHENTICATION selects app.authenticator; it does not make auth global by itself. Attach the authenticator with auth= where you want it enforced. For email or phone login, the field must exist on the user model and your registration flow must populate it.",
+        title: "1. Application authentication",
+        body: "Pass auth= to LENAPI to require JWT on all application routes. Clients must already have a valid token.",
+        code: `from lenapi import Depends, LENAPI, authentication
+
+auth = authentication("jwt")
+app = LENAPI(auth=auth)
+
+
+@app.get("/account")
+def account(identity=Depends(auth)):
+    return {"identity": identity}
+
+# Send Authorization: Bearer <access_token> to /account.`,
+        note: "App-wide authentication also protects login routes on that app. Use router authentication below when login must be public."
+      },
+      {
+        title: "2. Router authentication",
+        body: "Initialize the app without global auth and pass the authenticator to Router. Every route on this router requires a token.",
+        code: `from lenapi import Depends, LENAPI, Router
+
+app = LENAPI()  # settings.AUTHENTICATION = "jwt"
+auth = app.authenticator
+api = Router(prefix="/api", auth=auth)
+
+
+@api.get("/profile")
+def profile(identity=Depends(api.auth)):
+    return {"user_id": identity["sub"]}
+
+
+app.include_router(api)`,
+        note: "The router exposes the authenticator as api.auth. Add authorization checks for role-restricted endpoints."
+      },
+      {
+        title: "3. Public login with a custom user model",
+        body: "Configure JWT with your user model, protect the private router, and issue tokens from a public login route. Use api.auth to access the router's authenticator.",
+        code: `from pydantic import BaseModel
+from lenapi import Depends, HTTPException, LENAPI, Router, authentication
+
+app = LENAPI()
+
+from app.models import Student
+
+auth = authentication(
+    "jwt", user_model=Student, identifier_field="email", app=app
+)
+api = Router(prefix="/student", auth=auth)
+
+
+class LoginSchema(BaseModel):
+    email: str
+    password: str
+
+
+@app.post("/login")
+async def login(payload: LoginSchema):
+    user_id = await api.auth.authenticate_async(
+        payload.email, payload.password
+    )
+    if user_id is None:
+        raise HTTPException(401, "Invalid email or password")
+
+    return await api.auth.issue_tokens(user_id)
+
+
+@api.get("/profile")
+def profile(identity=Depends(api.auth)):
+    return {"user_id": identity["sub"]}
+
+
+app.include_router(api)
+
+# POST /login with email and password.
+# Send the access_token as Authorization: Bearer <access_token>.`,
+        note: "Student must have email and password fields. Store passwords using make_password(). With the built-in User model, use app.authenticator and username instead. You can also mount auth.router() for POST /auth/token and /auth/refresh."
       },
       {
         title: "Use your own user model",
@@ -687,6 +1791,30 @@ python lenora.py migration`,
         code: `from lenapi import Depends, LENAPI, Router\nfrom lenapi.authentication import UserRegistration, register_user\n\napp = LENAPI()  # settings.AUTHENTICATION = "jwt"\njwt = app.authenticator\napp.include_router(jwt.router())  # POST /auth/token and /auth/refresh\n\npublic = Router(prefix="/auth")\n@public.post("/register")\ndef register(data: UserRegistration):\n    return register_user(data=data, authentication="jwt")\n\nprivate = Router(prefix="/api", auth=jwt)\n@private.get("/profile")\ndef profile(identity=Depends(jwt)):\n    return {"user_id": identity["sub"]}\n\napp.include_router(public)\napp.include_router(private)`,
         note: "POST /auth/token accepts username and password and returns access_token plus refresh_token. Send the access token as Authorization: Bearer <access_token>. A refresh token is single-use; use shared database or Redis security storage when running multiple workers. When ALLOW_MULTIPLE_SESSIONS=False, the JWT active-session record is stored via app.cache and every login must issue tokens through this authenticator.",
       },
+    ],
+  },
+  {
+    id: "authentication-api-key",
+    group: "Security",
+    title: "Authentication 2 · API keys",
+    eyebrow: "AUTHENTICATION · API keys",
+    summary: "Issue API keys, store digests and authenticate requests.",
+    readTime: "8 min",
+    tags: ["authentication", "api keys"],
+    steps: [
+      {
+        title: "API-key requests and responses",
+        body: "Send the raw API key in X-API-Key. LenAPI hashes it and looks up the digest in api_key_field. The protected route returns its own response.",
+        code: `import requests
+
+response = requests.get(
+    "https://api.example.com/api/profile",
+    headers={"X-API-Key": "YOUR_RAW_API_KEY"},
+    timeout=15,
+)
+print(response.status_code)
+print(response.json())`
+      },
       {
         title: "Enable API-key authentication from the CLI",
         body: "Run the CLI to select API-key authentication, add the optional APIKey management model, and run migrations. At request time, the built-in authenticator uses the framework User model: it hashes the presented key and compares that digest with User.api_key. The generated APIKey table is a separate app-managed key registry linked to User; the built-in authenticator and register_user() do not read or populate it automatically.",
@@ -704,11 +1832,46 @@ python lenora.py migration`,
         body: "register_user creates a cryptographically random URL-safe key when authentication='api_key'. It stores only the SHA-256 digest on User.api_key and includes the raw key once in the response. Keep the raw value for the caller; it cannot be recovered later.",
         code: `from lenapi import LENAPI, Router\nfrom lenapi.authentication import UserRegistration, register_user\n\napp = LENAPI()\npublic = Router(prefix="/auth")\n\n@public.post("/register")\ndef register(data: UserRegistration):\n    return register_user(data=data, authentication="api_key")\n\napp.include_router(public)\n\n# A successful response includes: {"api_key": "<show once to the user>"}\n# Later requests send: X-API-Key: <api_key>`,
       },
+    ],
+  },
+  {
+    id: "authentication-basic",
+    group: "Security",
+    title: "Authentication 3 · Basic",
+    eyebrow: "AUTHENTICATION · Basic",
+    summary: "Authenticate requests using a username or email and password.",
+    readTime: "8 min",
+    tags: ["authentication", "basic"],
+    steps: [
       {
         title: "Use database-backed Basic authentication",
         body: "Set basic_login and optionally choose the identifier column. Passwords must be stored as one-way hashes; register_user handles hashing. The client sends the identifier and password in the HTTP Basic Authorization header on every request, so use HTTPS.",
         code: `# settings.py\nAUTHENTICATION = "basic_login"\nBASIC_AUTH_FIELD = "email"  # This column exists on the framework User model.\n\n# main.py\nfrom pydantic import Field\nfrom lenapi import Depends, LENAPI, Router\nfrom lenapi.authentication import UserRegistration, register_user\n\nclass EmailRegistration(UserRegistration):\n    email: str = Field(min_length=3, max_length=254)\n\napp = LENAPI()\nbasic = app.authenticator\npublic = Router(prefix="/auth")\nprivate = Router(prefix="/api", auth=basic)\n\n@public.post("/register")\ndef register(data: EmailRegistration):\n    return register_user(data=data, authentication="basic_login")\n\n@private.get("/profile")\ndef profile(identity=Depends(basic)):\n    return {"user_id": identity}\n\napp.include_router(public)\napp.include_router(private)\n\n# Client example:\n# requests.get(url, auth=("ada@example.com", "password"))`,
       },
+      {
+        title: "Basic authentication requests and responses",
+        body: "Send the email and password with each request. The route returns its own response on success. Invalid credentials receive 401. Basic authentication does not issue a token.",
+        code: `import requests
+
+response = requests.get(
+    "https://api.example.com/api/profile",
+    auth=("developer@example.com", "SecurePassword123"),
+    timeout=15,
+)
+print(response.status_code)
+print(response.json())`
+      },
+    ],
+  },
+  {
+    id: "authentication-advanced",
+    group: "Security",
+    title: "Sessions, bearer tokens and HMAC",
+    eyebrow: "AUTHENTICATION · Advanced",
+    summary: "Configure session cookies, opaque tokens and signed webhooks.",
+    readTime: "8 min",
+    tags: ["authentication", "advanced"],
+    steps: [
       {
         title: "Use server-side sessions",
         body: "A session dependency reads the configured cookie and resolves the identity from the server-side cache or security store. Create it only after verifying login credentials. With allow_multiple_sessions=False, creating a new session replaces the previous session for that user. The session ID is a cookie credential; it is not a JWT and should not be sent as Authorization: Bearer.",
@@ -743,34 +1906,194 @@ python lenora.py migration`,
         note: "In production, use HTTPS, protect the shared secret, validate the webhook event before acting on it, and configure database or Redis security storage for multi-worker replay protection. Without nonce_store, replay tracking is process-local.",
       },
       {
-        title: "Send a signed webhook without installing LenAPI",
-        body: "A partner client only needs Python's standard library and requests. Serialize the JSON once, sign those exact bytes, and send the same bytes unchanged. The signature header must be the same name configured in hmac_auth.",
-        code: `import hashlib\nimport hmac\nimport json\nimport secrets\nimport time\nimport requests\n\nclient_secret = "same-secret-configured-on-the-LenAPI-server"\nurl = "https://api.example.com/partner/webhook"\nmethod = "POST"\npath = "/partner/webhook"\npayload = {"event": "payment.completed", "reference": "order-123"}\nbody = json.dumps(payload, separators=(",", ":")).encode("utf-8")\ntimestamp = str(int(time.time()))\nnonce = secrets.token_urlsafe(16)\nbody_digest = hashlib.sha256(body).hexdigest()\nmessage = f"{timestamp}\\n{method}\\n{path}\\n{body_digest}\\n{nonce}".encode("utf-8")\nsignature = hmac.new(\n    client_secret.encode("utf-8"), message, hashlib.sha256\n).hexdigest()\n\nresponse = requests.post(\n    url,\n    data=body,\n    headers={\n        "Content-Type": "application/json",\n        "X-LenAPI-Timestamp": timestamp,\n        "X-LenAPI-Nonce": nonce,\n        "X-Flutterwave": signature,\n    },\n    timeout=15,\n)\nprint(response.status_code, response.text)`,
-        note: "The signed message is timestamp, uppercase method, path plus query string, lowercase-hex SHA-256 body digest, and nonce, joined by newline characters. A stale timestamp, reused nonce, mismatched custom header, or body/path changed after signing causes verification to fail.",
-      },
-      {
         title: "Sign an outgoing request from a LenAPI app",
         body: "LenAPI can also be the HMAC client. Generate the secret once and share it securely with the receiving service; HMAC does not issue a new token per request. Use hmac_request_signature for the same signing format, then send the body and signature headers.",
         code: `import json\nimport secrets\nimport time\nimport requests\nfrom lenapi.security import hmac_request_signature\n\nshared_secret = "same-secret-provisioned-to-the-receiver"\nurl = "https://partner.example.com/events"\nmethod = "POST"\npath = "/events"\npayload = {"event": "account.updated", "account_id": "acct-42"}\nbody = json.dumps(payload, separators=(",", ":")).encode("utf-8")\ntimestamp = str(int(time.time()))\nnonce = secrets.token_urlsafe(16)\nsignature = hmac_request_signature(\n    shared_secret, method, path, timestamp, body, nonce=nonce\n)\nresponse = requests.post(\n    url, data=body,\n    headers={\n        "Content-Type": "application/json",\n        "X-LenAPI-Timestamp": timestamp,\n        "X-LenAPI-Nonce": nonce,\n        "X-LenAPI-Signature": signature,\n    },\n    timeout=15,\n)\nprint(response.status_code, response.text)`,
       },
-      {
-        title: "Choose the OIDC integration",
-        body: "OIDC is a protocol for identity built on OAuth 2.0. LenAPI offers two different integration points. SocialAuth runs supported browser login and callback routes; oidc_auth protects an API route using a token that the client already obtained elsewhere. Choose based on which side owns the sign-in flow.",
-        list: [
-          "Choose SocialAuth for LenAPI-managed Google, GitHub, or LinkedIn login routes, callback handling, optional local user registration, and an optional LenAPI JWT for later API calls.",
-          "Choose oidc_auth when a frontend, mobile client, or external identity system already performs login and sends its provider token to your API.",
-          "oidc_auth does not create login/callback routes, register users, or mint a new token. It validates and exposes identity claims for protected routes.",
-        ],
-        note: "In LenAPI's current SocialAuth integration, Google and LinkedIn use OIDC identity endpoints. GitHub uses OAuth 2.0 profile/email APIs and is not an OIDC provider in this integration.",
-      },
-      {
-        title: "Validate an external OIDC token on a route",
-        body: "Provide a callback that validates the token with a maintained OIDC/JWT library. It must verify the signature using trusted provider keys and validate issuer, audience, expiry, and nonce where required. Never accept claims by merely decoding the JWT.",
-        code: `from lenapi import Depends, LENAPI\nfrom lenapi.security import oidc_auth\n\napp = LENAPI()\n\ndef verify_provider_token(token: str):\n    # Replace with a real, cryptographically verified library call.\n    claims = verify_with_provider_keys(\n        token, issuer="https://issuer.example", audience="your-client-id"\n    )\n    if claims is None:\n        return None\n    return {\n        "sub": claims["sub"],\n        "email": claims.get("email"),\n        "scope": claims.get("scope", ""),\n    }\n\nprovider_auth = oidc_auth(verify_provider_token)\n\n@app.get("/oidc/profile", auth=provider_auth)\ndef oidc_profile(identity=Depends(provider_auth)):\n    return identity`,
-        note: "The client sends Authorization: Bearer <provider-token>. auth= enforces authentication, and Depends(provider_auth) injects verified claims. Add authorization checks for roles, scopes, and resource ownership in your application.",
-      },
     ],
   },
+  {
+    id: "oidc",
+    group: "Security",
+    title: "OpenID Connect (OIDC)",
+    eyebrow: "SECURITY · EXTERNAL IDENTITY",
+    summary: "Validate provider-issued API access tokens with oidc_auth and understand when to use SocialAuth.",
+    readTime: "10 min",
+    tags: ["oidc", "openid connect", "oauth", "bearer", "jwt", "jwks", "authentication"],
+    steps: [
+      {
+        title: "Choose the OIDC integration",
+        body: "OpenID Connect adds an identity layer to OAuth 2.0. Choose the integration according to where sign-in happens.",
+        list: [
+          "SocialAuth handles supported browser login and callback routes, with optional local registration and LenAPI JWT issuance.",
+          "oidc_auth validates a token obtained by an external frontend, mobile client or identity system and exposes verified claims to a route.",
+          "oidc_auth does not initiate login, register a user or issue a new token."
+        ],
+        note: "SocialAuth supports Google and LinkedIn OIDC identity endpoints. GitHub uses OAuth profile and email APIs in this integration."
+      },
+      {
+        title: "Understand the request flow",
+        body: "The client signs in with the identity provider and obtains an access token intended for your API. It sends that token as a Bearer credential. The API verifies it and applies its own permission rules.",
+        list: [
+          "Configure your provider with an API audience and the required scopes.",
+          "Use the provider's trusted issuer and signing keys to verify the token.",
+          "Reject expired tokens, incorrect audiences and untrusted issuers.",
+          "Check scopes or roles for each protected operation."
+        ],
+        note: "An ID token is intended for the sign-in client. Use an access token intended for your API. Some providers issue opaque access tokens that require provider-supported introspection."
+      },
+      {
+        title: "Install a JWT verification library",
+        body: "The example uses PyJWT with cryptography for a provider that issues RS256 JWT access tokens. Configure the URLs from your trusted provider's discovery metadata.",
+        code: `python -m pip install 'PyJWT[crypto]'
+
+# settings or environment variables
+# OIDC_ISSUER=https://identity.example.com/realms/myrealm
+# OIDC_AUDIENCE=my-api
+# OIDC_JWKS_URL=https://identity.example.com/realms/myrealm/protocol/openid-connect/certs`
+      },
+      {
+        title: "Verify the access token",
+        body: "This example assumes a Keycloak-style access token with typ=Bearer. Set the issuer, audience and JWKS URL for your deployment. The signing algorithm is fixed in server configuration.",
+        code: `# app/oidc.py
+import os
+import jwt
+from jwt import PyJWKClient
+from jwt.exceptions import PyJWTError
+
+issuer = os.environ["OIDC_ISSUER"]
+audience = os.environ["OIDC_AUDIENCE"]
+keys = PyJWKClient(os.environ["OIDC_JWKS_URL"])
+
+
+def verify_access_token(token: str):
+    try:
+        key = keys.get_signing_key_from_jwt(token).key
+        claims = jwt.decode(
+            token,
+            key,
+            algorithms=["RS256"],
+            issuer=issuer,
+            audience=audience,
+            options={"require": ["exp", "iat", "iss", "aud", "sub"]},
+        )
+    except PyJWTError:
+        return None
+
+    # Provider-specific check to reject ID tokens.
+    if claims.get("typ") != "Bearer":
+        return None
+    return claims`
+      },
+      {
+        title: "Protect a LenAPI route",
+        body: "Pass the verification callback to oidc_auth. Return None for invalid tokens. The dependency exposes the verified claims to the handler.",
+        code: `# main.py
+from lenapi import Depends, LENAPI
+from lenapi.security import oidc_auth
+from app.oidc import verify_access_token
+
+app = LENAPI()
+auth = oidc_auth(verify_access_token)
+
+
+@app.get("/oidc/profile", auth=auth)
+def profile(identity=Depends(auth)):
+    return {"subject": identity["sub"], "email": identity.get("email")}`
+      },
+      {
+        title: "Call the protected endpoint",
+        body: "Send the provider access token in the Authorization header. An invalid or expired token is rejected with 401.",
+        code: `import requests
+
+response = requests.get(
+    "https://api.example.com/oidc/profile",
+    headers={"Authorization": "Bearer YOUR_ACCESS_TOKEN"},
+    timeout=15,
+)
+print(response.status_code)
+print(response.json())`
+      },
+      {
+        title: "Troubleshoot verification",
+        body: "Check provider configuration before changing validation rules.",
+        list: [
+          "A wrong audience means the token was issued for a different resource. Configure the provider to include your API audience.",
+          "A signature error may indicate a wrong issuer or signing key. Use the trusted JWKS URL and allow key rotation.",
+          "An expired token must be refreshed or obtained again through the provider.",
+          "A valid identity can still lack permission. Check scopes and ownership before returning protected data."
+        ],
+        note: "See https://pyjwt.readthedocs.io/en/stable/usage.html and https://openid.net/specs/openid-connect-core-1_0.html for token validation guidance."
+      }
+    ],
+  },
+  {
+  "id": "social-webhook-login",
+  "group": "Security",
+  "title": "Social login with a backend webhook",
+  "eyebrow": "SOCIAL AUTH · DEPLOYMENT",
+  "summary": "Follow a LenAcademy-style provider callback, backend verification and frontend token exchange using example domains.",
+  "readTime": "12 min",
+  "tags": [
+    "social",
+    "oauth",
+    "google",
+    "github",
+    "linkedin",
+    "webhook",
+    "redis",
+    "jwt"
+  ],
+  "steps": [
+    {
+      "title": "Understand the flow",
+      "body": "LenAPI handles the provider callback and sends the verified identity to your backend. The backend creates a short-lived exchange token and returns a frontend redirect URL. The frontend exchanges the token for application credentials.",
+      "list": [
+        "Start at /api/google/login, /api/github/login or /api/linkedin/login.",
+        "The provider returns to the matching /api/{provider}/callback.",
+        "LenAPI posts provider and identity to SOCIAL_AUTH_SUCCESS_CALLBACK.",
+        "The webhook returns redirect_url. LenAPI redirects the browser there.",
+        "The frontend posts the exchange token to /api/socialmedia/verification."
+      ]
+    },
+    {
+      "title": "Configure credentials privately",
+      "body": "Register each exact callback URL with the provider. Supply secrets through your deployment environment. Replace example domains with your own HTTPS hosts.",
+      "code": "# settings.py\nimport os\n\nGOOGLE_CLIENT_ID = os.environ[\"GOOGLE_CLIENT_ID\"]\nGOOGLE_CLIENT_SECRET = os.environ[\"GOOGLE_CLIENT_SECRET\"]\nGOOGLE_REDIRECT_URI = \"https://api.example.com/api/google/callback\"\n\nGITHUB_CLIENT_ID = os.environ[\"GITHUB_CLIENT_ID\"]\nGITHUB_CLIENT_SECRET = os.environ[\"GITHUB_CLIENT_SECRET\"]\nGITHUB_REDIRECT_URI = \"https://api.example.com/api/github/callback\"\n\nLINKEDIN_CLIENT_ID = os.environ[\"LINKEDIN_CLIENT_ID\"]\nLINKEDIN_CLIENT_SECRET = os.environ[\"LINKEDIN_CLIENT_SECRET\"]\nLINKEDIN_REDIRECT_URI = \"https://api.example.com/api/linkedin/callback\"\n\n# Private HTTPS ingress reachable by the LenAPI server only\nSOCIAL_AUTH_SUCCESS_CALLBACK = \"https://social-internal.example.com/api/socialmedia/login\"\nSOCIAL_AUTH_ALLOWED_ORIGINS = [\"https://app.example.com\"]"
+    },
+    {
+      "title": "Mount social routes",
+      "body": "Create the app before importing your project routers. Enable only providers with configured credentials.",
+      "code": "# main.py\nfrom lenapi import LENAPI\nfrom lenapi.security import SocialAuth\n\napp = LENAPI()\n\nfrom api_router.user_api_router import api\n\nsocial = SocialAuth(\n    providers=[\"google\", \"github\", \"linkedin\"],\n    auto_register=False,\n    jwt_enabled=False,\n)\n\napp.include_router(social.router(), prefix=\"/api\")\napp.include_router(api, prefix=\"/api\")"
+    },
+    {
+      "title": "Define the student model",
+      "body": "Run migrations after adding the model. This example uses an email-based account policy; production deployments should persist provider and subject links and require an explicit policy for linking existing accounts.",
+      "code": "# app/models.py\nfrom lenapi import model\n\nclass Student(model.Model):\n    email = model.EmailField(unique=True, nullable=False)\n    full_name = model.StringField(max_length=255)\n    password = model.StringField(max_length=255, nullable=True)\n    is_active = model.BooleanField(default=True, nullable=False)"
+    },
+    {
+      "title": "Receive and exchange the identity",
+      "body": "Install the Redis extra and configure REDIS_URL for a shared Redis 6.2+ server. The webhook stores a short-lived token digest. The verification endpoint consumes it once and issues application JWTs.",
+      "code": "# api_router/user_api_router.py\nimport hashlib\nimport json\nimport os\nimport secrets\nfrom urllib.parse import urlencode\n\nfrom pydantic import BaseModel\nfrom redis.asyncio import Redis\nfrom lenapi import HTTPException, Request, Router, authentication\nfrom app.models import Student\n\napi = Router()\nredis = Redis.from_url(os.environ[\"REDIS_URL\"], decode_responses=True)\nFRONTEND = \"https://app.example.com/academy/social/callback\"\n\n# Import this module after creating the LENAPI app.\n# Supply the app instance in your project configuration for shared auth storage.\nauth = authentication(\"jwt\", user_model=Student, identifier_field=\"email\")\n\n\ndef token_key(token: str) -> str:\n    return \"social:\" + hashlib.sha256(token.encode()).hexdigest()\n\n\n@api.post(\"/socialmedia/login\")\nasync def social_login(request: Request):\n    # This endpoint MUST be reachable only through trusted private ingress.\n    body = await request.json()\n    if not isinstance(body, dict):\n        raise HTTPException(400, \"Invalid payload\")\n    provider = body.get(\"provider\")\n    identity = body.get(\"identity\")\n    if provider not in {\"google\", \"github\", \"linkedin\"} or not isinstance(identity, dict):\n        raise HTTPException(400, \"Invalid identity\")\n    email = identity.get(\"email\")\n    if identity.get(\"email_verified\") is not True or not isinstance(email, str) or not email:\n        raise HTTPException(403, \"Verified email required\")\n    if not identity.get(\"sub\"):\n        raise HTTPException(400, \"Missing provider subject\")\n\n    # Example policy: only link verified emails when your application allows it.\n    student = await Student.aget(email=email.strip().lower())\n    if student is None:\n        student = await Student.acreate(\n            email=email.strip().lower(),\n            full_name=identity.get(\"name\") or identity.get(\"username\") or \"\",\n        )\n    if not student.is_active:\n        raise HTTPException(403, \"Account is disabled\")\n\n    token = secrets.token_urlsafe(32)\n    await redis.set(token_key(token), str(student.id), ex=300)\n    return {\"redirect_url\": FRONTEND + \"?\" + urlencode({\"token\": token})}\n\n\nclass SocialVerification(BaseModel):\n    token: str\n\n\n@api.post(\"/socialmedia/verification\")\nasync def verify_social(payload: SocialVerification):\n    # GETDEL requires Redis 6.2+ and consumes the token atomically.\n    student_id = await redis.getdel(token_key(payload.token))\n    if student_id is None:\n        raise HTTPException(400, \"Invalid or expired verification token\")\n    student = await Student.aget(id=int(student_id))\n    if student is None or not student.is_active:\n        raise HTTPException(403, \"Account is unavailable\")\n    return await auth.issue_tokens(str(student.id))",
+      "note": "The current SocialAuth sender does not sign webhook requests. Restrict the webhook path at your ingress to the trusted LenAPI service over private HTTPS, and block public access to that path and direct backend ports. Never trust a public JSON identity or email_verified flag. Configure app= with the actual LENAPI instance when initializing JWT authentication if you use shared session or refresh storage."
+    },
+    {
+      "title": "Start login from the frontend",
+      "body": "Navigate the browser to the provider login route. On the frontend callback page, exchange the token promptly, remove it from the URL, and keep credentials out of logs.",
+      "code": "// Browser code\nwindow.location.assign(\"https://api.example.com/api/google/login\");\n\n// On the frontend callback page\nconst url = new URL(window.location.href);\nconst token = url.searchParams.get(\"token\");\nurl.searchParams.delete(\"token\");\nwindow.history.replaceState({}, \"\", url);\n\nif (token) {\n  const response = await fetch(\n    \"https://api.example.com/api/socialmedia/verification\",\n    {\n      method: \"POST\",\n      headers: {\"Content-Type\": \"application/json\"},\n      body: JSON.stringify({token}),\n    }\n  );\n  if (!response.ok) throw new Error(\"Sign-in failed\");\n  const tokens = await response.json();\n  // Keep the access token in memory and use it for protected API calls.\n}"
+    },
+    {
+      "title": "Deployment checks",
+      "body": "Use HTTPS and a shared Redis instance for all workers. Configure CORS for the exact frontend origin. Avoid logging identities, exchange tokens or credentials.",
+      "list": [
+        "Return redirect_url from the webhook. Missing it or a failed webhook can produce a 502 callback response in the current implementation.",
+        "Reject unverified emails and disabled accounts. Do not automatically reactivate blocked users.",
+        "Use a fixed frontend destination and suppress query strings in access logs. Set a restrictive referrer policy on the callback page.",
+        "For cookie sessions, set Secure and HttpOnly on a browser-facing response and configure cookie scope and CSRF protection appropriately."
+      ]
+    }
+  ]
+},
   {
     id: "social",
     group: "Security",
@@ -835,44 +2158,287 @@ FRONTEND_REDIRECT_URI = "https://app.example.com/login/success"`,
     ],
   },
   {
-    id: "security",
-    group: "Security",
-    title: "Middleware, throttling, and docs protection",
-    eyebrow: "GUIDE 12 · SECURITY CONTROLS",
-    summary: "Add security and observability middleware, rate limits, IP cooldowns, CSRF checks, and private Swagger docs.",
-    readTime: "9 min",
-    tags: ["middleware", "gzip", "throttle", "rate limit", "ip", "csrf", "docs", "cors", "redis", "REDIS_URL", "CACHE_BACKEND", "SECURITY_STORAGE", "request id", "timing", "install redis"],
+    "id": "security",
+    "group": "Middleware",
+    "title": "Middleware · HTTP and operations",
+    "eyebrow": "MIDDLEWARE · HTTP",
+    "summary": "Configure HTTP responses, performance, and observability. Each class has its own example.",
+    "readTime": "18 min",
+    "tags": [
+      "middleware",
+      "cors",
+      "cache",
+      "logging",
+      "metrics"
+    ],
+    "steps": [
+{
+  "title": "Set JWT_SECRET before using authentication",
+  "body": "The JWT examples read the signing key from the environment. Generate a random key once, then set JWT_SECRET in the terminal that starts LenAPI. Replace the placeholder with the generated value.",
+  "filename": "Terminal · macOS / Linux",
+  "code": "python -c \"import secrets; print(secrets.token_urlsafe(48))\"\n\nexport JWT_SECRET=\"paste-the-generated-key-here\"\npython lenora.py run",
+  "note": "In PyCharm, add JWT_SECRET to the run configuration’s environment variables. Keep the same secret across restarts and server instances. Store production secrets securely."
+},
+{
+  "title": "Read the key in main.py",
+  "body": "The key must be at least 32 bytes for HS256. If JWT_SECRET is missing, os.environ raises KeyError at startup.",
+  "filename": "main.py",
+  "code": "import os\nfrom lenapi import LENAPI, JWTAuth\n\napp = LENAPI()\nauth = JWTAuth(\n    os.environ[\"JWT_SECRET\"],\n    security_store=app.security_store,\n)"
+},
+
+{
+  "title": "Shared Redis storage",
+  "body": "Cache and security storage are configured independently. Use shared storage across workers and keep credentials in environment variables.",
+  "code": "# settings.py\nimport os\n\nREDIS_URL = os.environ[\"REDIS_URL\"]\nCACHE_BACKEND = \"redis\"\nSECURITY_STORAGE = \"redis\"\n# Install with python -m pip install 'lenapi[redis]'"
+},
+{
+  "title": "CSRF protection for cookie-authenticated routes",
+  "body": "Validate CSRF tokens on state-changing routes that use cookie authentication.",
+  "code": "from lenapi import LENAPI, Depends, CSRFProtect\nimport os\n\napp = LENAPI()\ncsrf = CSRFProtect(os.environ[\"SECRET_KEY\"], secure=True, samesite=\"lax\")\n\n@app.post(\"/account/email\")\ndef change_email(_csrf=Depends(csrf)):\n    return {\"updated\": True}\n# Also require your application's session authentication."
+},
+
+      {
+        "title": "CORSMiddleware",
+        "body": "Allow selected browser origins.",
+        "code": "from lenapi import LENAPI, CORSMiddleware\n\napp = LENAPI()\n\napp.add_middleware(\n    CORSMiddleware,\n    allow_origins=[\"https://app.example.com\"], allow_methods=[\"GET\", \"POST\"], allow_credentials=True,\n)"
+      },
+      {
+        "title": "GZipMiddleware",
+        "body": "Compress eligible responses.",
+        "code": "from lenapi import LENAPI, GZipMiddleware\n\napp = LENAPI()\n\napp.add_middleware(\n    GZipMiddleware,\n    minimum_size=500, compresslevel=6,\n)"
+      },
+      {
+        "title": "BrotliMiddleware",
+        "body": "Install lenapi[brotli] first.",
+        "code": "from lenapi import LENAPI, BrotliMiddleware\n\napp = LENAPI()\n\napp.add_middleware(\n    BrotliMiddleware,\n    minimum_size=500,\n)"
+      },
+      {
+        "title": "RequestIDMiddleware",
+        "body": "Attach a request identifier.",
+        "code": "from lenapi import LENAPI, RequestIDMiddleware\n\napp = LENAPI()\n\napp.add_middleware(\n    RequestIDMiddleware,\n    header_name=\"X-Request-ID\",\n)"
+      },
+      {
+        "title": "TimingMiddleware",
+        "body": "Measure request processing time.",
+        "code": "from lenapi import LENAPI, TimingMiddleware\n\napp = LENAPI()\n\napp.add_middleware(\n    TimingMiddleware,\n)"
+      },
+      {
+        "title": "CacheMiddleware",
+        "body": "Cache explicitly public GET responses.",
+        "code": "from lenapi import LENAPI, CacheMiddleware\n\napp = LENAPI()\n\napp.add_middleware(\n    CacheMiddleware,\n    ttl=60,\n)"
+      },
+      {
+        "title": "ETagMiddleware",
+        "body": "Support conditional requests.",
+        "code": "from lenapi import LENAPI, ETagMiddleware\n\napp = LENAPI()\n\napp.add_middleware(\n    ETagMiddleware,\n)"
+      },
+      {
+        "title": "CircuitBreakerMiddleware",
+        "body": "Temporarily stop requests after repeated failures.",
+        "code": "from lenapi import LENAPI, CircuitBreakerMiddleware\n\napp = LENAPI()\n\napp.add_middleware(\n    CircuitBreakerMiddleware,\n    failure_threshold=5, reset_seconds=30,\n)"
+      },
+      {
+        "title": "TimeoutMiddleware",
+        "body": "Return 504 when the deadline expires before response headers.",
+        "code": "from lenapi import LENAPI, TimeoutMiddleware\n\napp = LENAPI()\n\napp.add_middleware(\n    TimeoutMiddleware,\n    seconds=30,\n)"
+      },
+      {
+        "title": "ConcurrencyLimitMiddleware",
+        "body": "Limit simultaneous requests per process.",
+        "code": "from lenapi import LENAPI, ConcurrencyLimitMiddleware\n\napp = LENAPI()\n\napp.add_middleware(\n    ConcurrencyLimitMiddleware,\n    max_requests=100,\n)"
+      },
+      {
+        "title": "IdempotencyMiddleware",
+        "body": "Replay successful keyed requests. Authorize the operation in your identity callback.",
+        "code": "from lenapi import LENAPI, IdempotencyMiddleware\nfrom lenapi import JWTAuth, MemoryMiddlewareStore\nimport os\nfrom functools import partial\nfrom lenapi import jwt_identity\n\napp = LENAPI()\nstore = MemoryMiddlewareStore()  # development only\nauth = JWTAuth(os.environ[\"JWT_SECRET\"], security_store=store)\n\napp.add_middleware(\n    IdempotencyMiddleware,\n    store=store, identify=partial(jwt_identity, auth=auth, store=store), ttl=86400, lock_ttl=300,\n)"
+      },
+      {
+        "title": "AccessLogMiddleware",
+        "body": "Log method, path, status and duration.",
+        "code": "from lenapi import LENAPI, AccessLogMiddleware\n\napp = LENAPI()\n\napp.add_middleware(\n    AccessLogMiddleware,\n)"
+      },
+      {
+        "title": "AuditMiddleware",
+        "body": "Send request outcome metadata to a sink.",
+        "code": "from lenapi import LENAPI, AuditMiddleware\n\napp = LENAPI()\n\nasync def record_event(event):\n    print(event)  # Replace with a secure sink.\n\napp.add_middleware(\n    AuditMiddleware,\n    sink=record_event,\n)"
+      },
+      {
+        "title": "PIIRedactionMiddleware",
+        "body": "Redact named fields in this middleware's logs; request data is unchanged.",
+        "code": "from lenapi import LENAPI, PIIRedactionMiddleware\n\napp = LENAPI()\n\napp.add_middleware(\n    PIIRedactionMiddleware,\n    log_json=True, sensitive_keys=[\"customer_id\"],\n)"
+      },
+      {
+        "title": "MetricsMiddleware",
+        "body": "Track process-local counters and durations.",
+        "code": "from lenapi import LENAPI, MetricsMiddleware\n\napp = LENAPI()\n\napp.add_middleware(\n    MetricsMiddleware,\n)"
+      },
+      {
+        "title": "ProfilingMiddleware",
+        "body": "Report request profiling information.",
+        "code": "from lenapi import LENAPI, ProfilingMiddleware\n\napp = LENAPI()\n\nasync def record_event(event):\n    print(event)  # Replace with a secure sink.\n\napp.add_middleware(\n    ProfilingMiddleware,\n    sink=record_event,\n)"
+      },
+      {
+        "title": "DatabaseQueryLogMiddleware",
+        "body": "Report query timing without SQL parameters.",
+        "code": "from lenapi import LENAPI, DatabaseQueryLogMiddleware\n\napp = LENAPI()\n\nasync def record_event(event):\n    print(event)  # Replace with a secure sink.\n\napp.add_middleware(\n    DatabaseQueryLogMiddleware,\n    sink=record_event,\n)"
+      },
+      {
+        "title": "PrometheusMiddleware",
+        "body": "Protect the metrics endpoint with authentication.",
+        "code": "from lenapi import LENAPI, PrometheusMiddleware\nfrom lenapi import JWTAuth, MemoryMiddlewareStore\nimport os\n\napp = LENAPI()\nstore = MemoryMiddlewareStore()  # development only\nauth = JWTAuth(os.environ[\"JWT_SECRET\"], security_store=store)\n\napp.add_middleware(\n    PrometheusMiddleware,\n    auth=auth, path=\"/metrics\",\n)"
+      }
+    ]
+  },
+  {
+    "id": "middleware-access",
+    "group": "Middleware",
+    "title": "Middleware · Security and access",
+    "eyebrow": "MIDDLEWARE · SECURITY",
+    "summary": "Configure authentication policies, device checks, risk screening and request context.",
+    "readTime": "16 min",
+    "tags": [
+      "middleware",
+      "security",
+      "device",
+      "subscription",
+      "risk",
+      "session",
+      "tenant"
+    ],
+    "steps": [
+{
+  "title": "Set JWT_SECRET before using authentication",
+  "body": "The JWT examples read the signing key from the environment. Generate a random key once, then set JWT_SECRET in the terminal that starts LenAPI. Replace the placeholder with the generated value.",
+  "filename": "Terminal · macOS / Linux",
+  "code": "python -c \"import secrets; print(secrets.token_urlsafe(48))\"\n\nexport JWT_SECRET=\"paste-the-generated-key-here\"\npython lenora.py run",
+  "note": "In PyCharm, add JWT_SECRET to the run configuration’s environment variables. Keep the same secret across restarts and server instances. Store production secrets securely."
+},
+{
+  "title": "Read the key in main.py",
+  "body": "The key must be at least 32 bytes for HS256. If JWT_SECRET is missing, os.environ raises KeyError at startup.",
+  "filename": "main.py",
+  "code": "import os\nfrom lenapi import LENAPI, JWTAuth\n\napp = LENAPI()\nauth = JWTAuth(\n    os.environ[\"JWT_SECRET\"],\n    security_store=app.security_store,\n)"
+},
+
+      {
+        "title": "TokenRevocationMiddleware",
+        "body": "Reject revoked JWTs using the same store as logout.",
+        "code": "from lenapi import LENAPI, TokenRevocationMiddleware\nfrom lenapi import JWTAuth, MemoryMiddlewareStore\nimport os\n\napp = LENAPI()\nstore = MemoryMiddlewareStore()  # development only\nauth = JWTAuth(os.environ[\"JWT_SECRET\"], security_store=store)\n\napp.add_middleware(\n    TokenRevocationMiddleware,\n    auth=auth, store=store,\n)"
+      },
+      {
+        "title": "TrustedDeviceMiddleware",
+        "body": "Complete the device challenge flow during login.",
+        "code": "from lenapi import LENAPI, TrustedDeviceMiddleware\nfrom lenapi import JWTAuth, MemoryMiddlewareStore\nimport os\n\napp = LENAPI()\nstore = MemoryMiddlewareStore()  # development only\nauth = JWTAuth(os.environ[\"JWT_SECRET\"], security_store=store)\n\napp.add_middleware(\n    TrustedDeviceMiddleware,\n    auth=auth, exclude_paths=[\"/login\", \"/device/verify\"],\n)"
+      },
+      {
+        "title": "AllowDeviceMiddleware",
+        "body": "Filter device metadata. User agents can be spoofed.",
+        "code": "from lenapi import LENAPI, AllowDeviceMiddleware\n\napp = LENAPI()\n\napp.add_middleware(\n    AllowDeviceMiddleware,\n    allowed_devices=[\"desktop\", \"tablet\"], allowed_browsers=[\"Chrome\"],\n)"
+      },
+      {
+        "title": "DeviceDetectionMiddleware",
+        "body": "Populate request device information.",
+        "code": "from lenapi import LENAPI, DeviceDetectionMiddleware\n\napp = LENAPI()\n\napp.add_middleware(\n    DeviceDetectionMiddleware,\n)"
+      },
+      {
+        "title": "TenantAuthMiddleware",
+        "body": "Check tenant membership and scope queries in the handler.",
+        "code": "from lenapi import LENAPI, TenantAuthMiddleware\nfrom lenapi import JWTAuth, MemoryMiddlewareStore\nimport os\n\napp = LENAPI()\nstore = MemoryMiddlewareStore()  # development only\nauth = JWTAuth(os.environ[\"JWT_SECRET\"], security_store=store)\n\nasync def check_membership(user_id, tenant_id):\n    return False  # Replace with a real membership check.\n\napp.add_middleware(\n    TenantAuthMiddleware,\n    auth=auth, authorize=check_membership,\n)"
+      },
+      {
+        "title": "SessionMiddleware",
+        "body": "Require a valid session.",
+        "code": "from lenapi import LENAPI, SessionMiddleware\nfrom lenapi import session_auth\n\napp = LENAPI()\nsession = session_auth(store=app.security_store)\n\napp.add_middleware(\n    SessionMiddleware,\n    auth=session, required=True,\n)"
+      },
+      {
+        "title": "SubscriptionMiddleware",
+        "body": "Require an active eligible subscription.",
+        "code": "from lenapi import LENAPI, SubscriptionMiddleware\nfrom lenapi import JWTAuth, MemoryMiddlewareStore\nimport os\n\napp = LENAPI()\nstore = MemoryMiddlewareStore()  # development only\nauth = JWTAuth(os.environ[\"JWT_SECRET\"], security_store=store)\n\napp.add_middleware(\n    SubscriptionMiddleware,\n    auth=auth, allowed_plans=[\"premium\"],\n)"
+      },
+      {
+        "title": "ThreatDetectionMiddleware",
+        "body": "Monitor suspicious requests using heuristics.",
+        "code": "from lenapi import LENAPI, ThreatDetectionMiddleware\n\napp = LENAPI()\n\nasync def record_event(event):\n    print(event)  # Replace with a secure sink.\n\napp.add_middleware(\n    ThreatDetectionMiddleware,\n    mode=\"monitor\", sink=record_event,\n)"
+      },
+      {
+        "title": "AnomalyDetectionMiddleware",
+        "body": "Detect unusual request volume.",
+        "code": "from lenapi import LENAPI, AnomalyDetectionMiddleware\n\napp = LENAPI()\n\napp.add_middleware(\n    AnomalyDetectionMiddleware,\n    requests_per_minute=120,\n)"
+      },
+      {
+        "title": "RiskScoreMiddleware",
+        "body": "Score request risk using configured signals.",
+        "code": "from lenapi import LENAPI, RiskScoreMiddleware\n\napp = LENAPI()\n\napp.add_middleware(\n    RiskScoreMiddleware,\n    mode=\"monitor\", threshold=3,\n)"
+      },
+      {
+        "title": "BehaviorAnalysisMiddleware",
+        "body": "Monitor request behavior by identity.",
+        "code": "from lenapi import LENAPI, BehaviorAnalysisMiddleware\nfrom lenapi import JWTAuth, MemoryMiddlewareStore\nimport os\n\napp = LENAPI()\nstore = MemoryMiddlewareStore()  # development only\nauth = JWTAuth(os.environ[\"JWT_SECRET\"], security_store=store)\n\napp.add_middleware(\n    BehaviorAnalysisMiddleware,\n    auth=auth, requests_per_minute=120,\n)"
+      },
+      {
+        "title": "PromptInjectionMiddleware",
+        "body": "Screen for possible prompt injection. Heuristics are incomplete.",
+        "code": "from lenapi import LENAPI, PromptInjectionMiddleware\n\napp = LENAPI()\n\napp.add_middleware(\n    PromptInjectionMiddleware,\n    mode=\"monitor\",\n)"
+      },
+      {
+        "title": "AIUsageMiddleware",
+        "body": "Report usage supplied through request state.",
+        "code": "from lenapi import LENAPI, AIUsageMiddleware\n\napp = LENAPI()\n\nasync def record_event(event):\n    print(event)  # Replace with a secure sink.\n\napp.add_middleware(\n    AIUsageMiddleware,\n    sink=record_event,\n)"
+      },
+      {
+        "title": "GeolocationMiddleware",
+        "body": "Supply a trusted IP location resolver.",
+        "code": "from lenapi import LENAPI, GeolocationMiddleware\n\napp = LENAPI()\n\nasync def lookup_ip(ip):\n    return None  # Replace with a trusted location resolver.\n\napp.add_middleware(\n    GeolocationMiddleware,\n    resolver=lookup_ip,\n)"
+      },
+      {
+        "title": "LocaleMiddleware",
+        "body": "Resolve request locale.",
+        "code": "from lenapi import LENAPI, LocaleMiddleware\n\napp = LENAPI()\n\napp.add_middleware(\n    LocaleMiddleware,\n    default=\"en\",\n)"
+      },
+      {
+        "title": "TimezoneMiddleware",
+        "body": "Resolve the request timezone.",
+        "code": "from lenapi import LENAPI, TimezoneMiddleware\n\napp = LENAPI()\n\napp.add_middleware(\n    TimezoneMiddleware,\n    default=\"UTC\",\n)"
+      }
+    ]
+  },
+  {
+    id: "throttling",
+    group: "Middleware",
+    title: "Throttling",
+    eyebrow: "SECURITY · RATE LIMITS",
+    summary: "Set app and route rate limits, configure shared counters, and apply IP cooldowns.",
+    readTime: "4 min",
+    tags: ["throttle", "rate limit", "cooldown", "api_flag", "redis", "security storage"],
     steps: [
+{
+  "title": "Set JWT_SECRET before using authentication",
+  "body": "The JWT examples read the signing key from the environment. Generate a random key once, then set JWT_SECRET in the terminal that starts LenAPI. Replace the placeholder with the generated value.",
+  "filename": "Terminal · macOS / Linux",
+  "code": "python -c \"import secrets; print(secrets.token_urlsafe(48))\"\n\nexport JWT_SECRET=\"paste-the-generated-key-here\"\npython lenora.py run",
+  "note": "In PyCharm, add JWT_SECRET to the run configuration’s environment variables. Keep the same secret across restarts and server instances. Store production secrets securely."
+},
+{
+  "title": "Read the key in main.py",
+  "body": "The key must be at least 32 bytes for HS256. If JWT_SECRET is missing, os.environ raises KeyError at startup.",
+  "filename": "main.py",
+  "code": "import os\nfrom lenapi import LENAPI, JWTAuth\n\napp = LENAPI()\nauth = JWTAuth(\n    os.environ[\"JWT_SECRET\"],\n    security_store=app.security_store,\n)"
+},
+
+
+
+
       {
-        title: "How middleware works",
-        body: "Middleware is optional ASGI code that wraps requests and responses around your routes. Add it with app.add_middleware; the first added middleware wraps the later ones. LenAPI's built-ins include CORS, gzip compression, request IDs, timing headers, and documentation authentication. Add only the middleware your application needs.",
-        code: `from lenapi.middleware import (\n    CORSMiddleware, GZipMiddleware, RequestIDMiddleware, TimingMiddleware,\n)\n\napp.add_middleware(RequestIDMiddleware)\napp.add_middleware(TimingMiddleware)\napp.add_middleware(GZipMiddleware, minimum_size=500)\napp.add_middleware(\n    CORSMiddleware,\n    allow_origins=["https://frontend.example"],\n    allow_methods=["GET", "POST", "PATCH", "DELETE"],\n    allow_headers=["authorization", "content-type"],\n)`,
-        list: [
-          "CORSMiddleware controls which browser origins, methods, and headers are allowed. Use explicit frontend origins in production; credentialed requests cannot use a wildcard origin.",
-          "GZipMiddleware compresses eligible response bodies when the client accepts gzip. minimum_size sets the size threshold; compresslevel ranges from 0 through 9.",
-          "RequestIDMiddleware accepts a safe request ID or creates one, then returns it in X-Request-ID for log correlation.",
-          "TimingMiddleware returns app processing time in X-Process-Time-Ms; it is not full network latency.",
-          "DocsAuthMiddleware protects configured Swagger, ReDoc, and OpenAPI paths using a callable authenticator.",
-        ],
+        "title": "RateLimitMiddleware",
+        "body": "Limit requests per authenticated identity over a time window.",
+        "code": "import os\nfrom lenapi import LENAPI, JWTAuth, RateLimitMiddleware\n\napp = LENAPI()\nauth = JWTAuth(os.environ[\"JWT_SECRET\"], security_store=app.security_store)\napp.add_middleware(RateLimitMiddleware, auth=auth, limits={\"minute\": 60})"
       },
       {
-        title: "Configure CORS for a browser client",
-        body: "CORS is a browser policy, not API authentication. List the frontend origin and allow the methods and headers it actually sends. Expose response headers if browser JavaScript needs to read them. If cookies are used, enable allow_credentials and list exact origins instead of using a wildcard.",
-        code: `app.add_middleware(\n    CORSMiddleware,\n    allow_origins=["https://frontend.example"],\n    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],\n    allow_headers=["authorization", "content-type", "X-Flutterwave"],\n    expose_headers=["X-Request-ID", "X-Process-Time-Ms"],\n    allow_credentials=False,\n)`,
-        note: "If the frontend uses cookie authentication, set allow_credentials=True and keep allow_origins as an explicit list of origins. CORS does not replace authentication or CSRF protection.",
+        "title": "QuotaMiddleware",
+        "body": "Set daily, weekly and monthly limits. Use Redis for shared counters across workers.",
+        "code": "import os\nfrom lenapi import LENAPI, JWTAuth, QuotaMiddleware\n\napp = LENAPI()\nauth = JWTAuth(os.environ[\"JWT_SECRET\"], security_store=app.security_store)\napp.add_middleware(\n    QuotaMiddleware, auth=auth, storage=\"redis\", timezone=\"Africa/Lagos\",\n    limits={\"daily\": 100, \"weekly\": 500, \"monthly\": 2000},\n    anonymous_limits={\"daily\": 10},\n)\n# Configure REDIS_URL in settings before starting the app."
       },
-      {
-        title: "Add compression and request observability",
-        body: "GZipMiddleware compresses eligible text, JSON, XML, JavaScript, WebAssembly, and SVG response types when Accept-Encoding permits it. It skips content that is already encoded or partial. Request ID and timing middleware add response headers that can be used by clients and logs.",
-        code: `app.add_middleware(RequestIDMiddleware)\napp.add_middleware(TimingMiddleware)\napp.add_middleware(GZipMiddleware, minimum_size=500, compresslevel=6)\n\n# Example response headers:\n# X-Request-ID: 9af...\n# X-Process-Time-Ms: 2.731\n# Content-Encoding: gzip  (when response qualifies)`,
-        note: "Compression uses Python's standard library. It does not add a Starlette dependency. Choose a sensible minimum_size to avoid spending CPU compressing tiny responses.",
-      },
-      {
-        title: "Choose database or Redis for shared security state",
-        body: "Set REDIS_URL to the Redis server connection string. CACHE_BACKEND controls app.cache only; SECURITY_STORAGE independently controls shared sessions, API throttling/IP cooldown, opaque tokens, and HMAC nonce replay checks. To put both cache and security state in Redis, set both backend settings. Redis must be installed and running separately from the Python client package.",
-        code: `# settings.py\nREDIS_URL = "redis://127.0.0.1:6379/0"\nCACHE_BACKEND = "redis"\nSECURITY_STORAGE = "redis"\n\n# Install the Python Redis client in this project's environment:\npython -m pip install 'lenapi[redis]'\n\n# Confirm the Redis server responds:\nredis-cli ping  # PONG`,
-        note: "The URL format is redis://host:port/database-number; this uses localhost, port 6379, database 0. The quoted brackets are important in zsh. Installing lenapi[redis] adds the Python client, not the Redis server. If you want the cache in Redis but security state in SQL, leave SECURITY_STORAGE='database'.",
-      },
+
       {
         title: "Configure rate limits",
         body: "Set app-level limits on LENAPI to provide defaults for routes. A route or router with its own throttle mapping replaces the inherited mapping; it does not merge with it. Repeat any global scopes you still want enforced on that route. ip counts by client IP, anonymous counts unauthenticated calls, and authenticated counts a verified identity from auth=.",
@@ -883,17 +2449,6 @@ FRONTEND_REDIRECT_URI = "https://app.example.com/login/success"`,
         title: "Use a cooldown for sensitive endpoints",
         body: "api_flag enables a per-IP cooldown. The configured security backend stores the flag and returns 429 plus Retry-After while the cooldown is active.",
         code: `@app.post("/webhooks/receive", api_flag=True, cool_time=300)\ndef receive(payload: EventInput):\n    return {"received": True}`,
-      },
-      {
-        title: "Protect cookie-authenticated writes against CSRF",
-        body: "CSRFProtect issues a signed token cookie and checks the matching X-CSRF-Token header on state-changing requests. SameSite cookies are useful defense in depth, not a replacement for the token.",
-        code: `from lenapi.security import CSRFProtect\n\ncsrf = CSRFProtect(settings.SECRET_KEY, secure=True, samesite="lax")\n\n@app.post("/account/email")\ndef change_email(user=Depends(app.authenticator), _csrf=Depends(csrf)):\n    return {"updated": True}`,
-      },
-      {
-        title: "Make Swagger documentation private",
-        body: "Set SAFE_GUARD_DOCS_URL to True to show an admin sign-in page at the base URL and protect Swagger/OpenAPI with database-backed admin sessions. Create an admin after the first migration.",
-        code: `# settings.py\nSAFE_GUARD_DOCS_URL = True\n\n# First run\npython lenora.py migration\npython lenora.py admin`,
-        note: "This protects documentation endpoints only. It does not automatically secure application API routes.",
       },
     ],
   },
@@ -1072,6 +2627,254 @@ app.include_router(api)`,
       },
     ],
   },
+  {
+    "id": "signals",
+    "group": "Data layer",
+    "title": "Model signals",
+    "eyebrow": "SIGNALS · MODEL LIFECYCLE",
+    "summary": "Run sync or async receivers when models are saved or deleted.",
+    "readTime": "5 min",
+    "tags": [
+      "signals",
+      "pre_save",
+      "post_save",
+      "pre_delete",
+      "post_delete",
+      "connect",
+      "disconnect"
+    ],
+    "steps": [
+      {
+        "title": "Connect model specific receivers",
+        "body": "Use sender to limit a receiver to one model. Import this module during startup. Save signals receive created; delete signals receive the instance.",
+        "filename": "app/signals.py",
+        "code": "from lenapi import signals\nfrom app.models import Student\n\n@signals.pre_save.connect(sender=Student)\ndef before_save(sender, instance, **kwargs):\n    instance.email = instance.email.strip().lower()\n\n@signals.post_save.connect(sender=Student)\ndef after_save(sender, instance, created, **kwargs):\n    if created:\n        print(\"Created\", instance.id)\n\n@signals.pre_delete.connect(sender=Student)\ndef before_delete(sender, instance, **kwargs):\n    print(\"Deleting\", instance.id)\n\n@signals.post_delete.connect(sender=Student)\ndef after_delete(sender, instance, **kwargs):\n    print(\"Deleted\", instance.id)"
+      },
+      {
+        "title": "Async receivers",
+        "body": "Async receivers run with async model operations. A sync save or delete cannot await an async receiver.",
+        "code": "from lenapi import signals\nfrom app.models import Student\n\n@signals.post_save.connect(sender=Student)\nasync def on_student_saved(sender, instance, created, **kwargs):\n    if created:\n        print(\"New student:\", instance.id)\n\nasync def register_student():\n    return await Student.acreate(email=\"student@example.com\")"
+      },
+      {
+        "title": "Global receivers and disconnect",
+        "body": "Omit sender to receive events from every model. Disconnect using the same sender and receiver or dispatch_uid.",
+        "code": "from lenapi import signals\nfrom app.models import Student\n\ndef audit(sender, instance, **kwargs):\n    print(sender.__name__, instance)\n\nsignals.post_save.connect(audit, dispatch_uid=\"audit\")\nsignals.post_save.disconnect(dispatch_uid=\"audit\")\n\nsignals.post_save.connect(audit, sender=Student)\nsignals.post_save.disconnect(audit, sender=Student)"
+      },
+      {
+        "title": "Load receivers",
+        "body": "Import the registration module when the application starts. Post-save can run before a surrounding transaction commits; use transaction.on_commit for effects that must wait for commit.",
+        "filename": "main.py",
+        "code": "from lenapi import LENAPI\nimport app.signals\n\napp = LENAPI()"
+      }
+    ]
+  },
+  {
+    "id": "graphql",
+    "group": "Build APIs",
+    "title": "GraphQL integration",
+    "eyebrow": "GRAPHQL · OPTIONAL",
+    "summary": "Expose queries and mutations through an optional GraphQL router.",
+    "readTime": "5 min",
+    "tags": [
+      "graphql",
+      "query",
+      "mutation",
+      "graphql-core"
+    ],
+    "steps": [
+      {
+        "title": "Install and mount",
+        "body": "Install the optional extra. Define a query and mutation using types exported by lenapi.graphql.",
+        "code": "python -m pip install 'lenapi[graphql]'",
+        "filename": "Terminal"
+      },
+      {
+        "title": "Define the schema",
+        "body": "Resolvers receive the root and info; info.context defaults to the LenAPI request. Replace the example mutation with authorized database logic for real data.",
+        "filename": "main.py",
+        "code": "from lenapi import LENAPI, graphql\n\napp = LENAPI()\n\ndef greet(root, info, name=\"world\"):\n    return f\"Hello, {name}!\"\n\ndef create_greeting(root, info, name):\n    return f\"Created greeting for {name}\"\n\nquery = graphql.GraphQLObjectType(\"Query\", {\n    \"greeting\": graphql.GraphQLField(\n        graphql.GraphQLString,\n        args={\"name\": graphql.GraphQLArgument(graphql.GraphQLString)},\n        resolve=greet,\n    ),\n})\nmutation = graphql.GraphQLObjectType(\"Mutation\", {\n    \"createGreeting\": graphql.GraphQLField(\n        graphql.GraphQLString,\n        args={\"name\": graphql.GraphQLArgument(\n            graphql.GraphQLNonNull(graphql.GraphQLString))},\n        resolve=create_greeting,\n    ),\n})\nschema = graphql.GraphQLSchema(query=query, mutation=mutation)\napp.include_router(graphql.GraphQLRouter(schema, path=\"/graphql\").router)"
+      },
+      {
+        "title": "Send a query or mutation",
+        "body": "POST JSON to /graphql. GET supports queries only; mutations require POST.",
+        "code": "import requests\n\nurl = \"http://127.0.0.1:8009/graphql\"\nprint(requests.post(url, json={\"query\": '{ greeting(name: \"Ada\") }'}).json())\nprint(requests.post(url, json={\n    \"query\": 'mutation { createGreeting(name: \"Ada\") }'\n}).json())"
+      }
+    ]
+  },
+  {
+    "id": "soap",
+    "group": "Build APIs",
+    "title": "SOAP integration",
+    "eyebrow": "SOAP · OPTIONAL",
+    "summary": "Publish SOAP 1.1 operations and a generated WSDL.",
+    "readTime": "4 min",
+    "tags": [
+      "soap",
+      "wsdl",
+      "xml",
+      "defusedxml"
+    ],
+    "steps": [
+      {
+        "title": "Install SOAP",
+        "body": "The optional extra installs the XML parsing dependency.",
+        "filename": "Terminal",
+        "code": "python -m pip install 'lenapi[soap]'"
+      },
+      {
+        "title": "Register an operation",
+        "body": "The service accepts named scalar arguments and supports sync and async functions. The WSDL is available at /soap?wsdl.",
+        "filename": "main.py",
+        "code": "from lenapi import LENAPI, soap\n\napp = LENAPI()\nservice = soap.SOAPService(\n    \"Calculator\", target_namespace=\"https://example.com/calculator\"\n)\n\n@service.operation\ndef add(left: int, right: int) -> int:\n    return left + right\n\napp.include_router(service.router(path=\"/soap\"))"
+      },
+      {
+        "title": "Call the service",
+        "body": "Send a SOAP envelope to the service. Use a trusted client and protect sensitive operations with authentication.",
+        "code": "import requests\n\nxml = \"\"\"<soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\">\n<soap:Body><add xmlns=\"https://example.com/calculator\">\n<left>2</left><right>3</right>\n</add></soap:Body></soap:Envelope>\"\"\"\nresponse = requests.post(\"http://127.0.0.1:8009/soap\",\n    data=xml.encode(), headers={\"Content-Type\": \"text/xml\"}, timeout=15)\nprint(response.status_code, response.text)"
+      }
+    ]
+  },
+  {
+    "id": "monitoring-dependencies",
+    "group": "Middleware",
+    "title": "Monitoring dependencies",
+    "eyebrow": "MONITORING · OPERATIONS",
+    "summary": "Install resource monitoring and collect HTTP metrics.",
+    "readTime": "4 min",
+    "tags": [
+      "monitoring",
+      "psutil",
+      "metrics",
+      "prometheus",
+      "admin",
+      "resources"
+    ],
+    "steps": [
+      {
+        "title": "Install resource monitoring",
+        "body": "The monitoring extra installs psutil for the admin Resource Monitor. Enable the admin console and grant a superadmin account to view CPU, memory, PID and thread information. Set ADMIN_MONITORING_ENABLED=False to hide it.",
+        "filename": "Terminal",
+        "code": "python -m pip install 'lenapi[monitoring]'"
+      },
+      {
+        "title": "Collect request metrics",
+        "body": "MetricsMiddleware tracks counts and duration totals in each process. Resource monitoring and HTTP metrics are separate features.",
+        "filename": "main.py",
+        "code": "from lenapi import LENAPI, MetricsMiddleware\n\napp = LENAPI()\napp.add_middleware(MetricsMiddleware)\n\n@app.get(\"/\")\ndef home():\n    return {\"message\": \"Running\"}"
+      },
+      {
+        "title": "Expose protected Prometheus metrics",
+        "body": "PrometheusMiddleware requires an authenticator. Its counters are local to each process; configure your monitoring system to authenticate when scraping.",
+        "filename": "main.py",
+        "code": "from lenapi import LENAPI, PrometheusMiddleware, authentication\n\napp = LENAPI()\nauth = authentication(\"jwt\", app=app)\napp.add_middleware(PrometheusMiddleware, auth=auth, path=\"/metrics\")"
+      }
+    ]
+  },
+  {
+    id: "otp",
+    group: "Security",
+    title: "One-time passwords (OTP)",
+    eyebrow: "OTP · VERIFICATION",
+    summary: "Configure the OTP secret and generate and verify expiring codes.",
+    readTime: "4 min",
+    tags: ["otp", "generate_otp", "verify_otp", "LENAPI_OTP_SECRET", "email", "phone", "environment"],
+    steps: [
+      {
+        title: "Set the OTP secret in .env",
+        body: "When using shared security storage, set LENAPI_OTP_SECRET to at least 32 bytes. Generate a random value once and use the same value on every worker. Keep the .env file out of Git.",
+        filename: "Terminal",
+        code: `python -c "import secrets; print(secrets.token_hex(32))"`,
+      },
+      {
+        title: "Load the environment before starting LenAPI",
+        body: "Paste the generated value into .env. If your deployment already supplies environment variables, no shell export is needed. For local .env loading, install python-dotenv and call load_dotenv before creating the app.",
+        filename: ".env",
+        code: `LENAPI_OTP_SECRET=replace_with_generated_value`,
+        note: "On Coolify, set LENAPI_OTP_SECRET in the application's environment variables and restart the application. Do not generate a new secret on every restart.",
+      },
+      {
+        title: "Load .env in main.py",
+        body: "Install python-dotenv if needed with python -m pip install python-dotenv.",
+        filename: "main.py",
+        code: `from dotenv import load_dotenv\nfrom lenapi import LENAPI\n\nload_dotenv()\napp = LENAPI()`,
+      },
+      {
+        title: "Generate and verify a code",
+        body: "Use the same identifier for generation and verification. Deliver the code by email or SMS. Verification returns a boolean and a successful code can be used once. Defaults are six digits, ten minutes and five attempts.",
+        filename: "app/router.py",
+        code: `from lenapi import Router\nfrom pydantic import BaseModel\n\napi = Router(prefix="/auth")\n\nclass SendCode(BaseModel):\n    email: str\n\nclass VerifyCode(BaseModel):\n    email: str\n    token: str\n\n@api.post("/send-code")\nasync def send_code(payload: SendCode):\n    code = await api.generate_otp(identifier=payload.email, minutes=20, attempt=3)\n    await send_email(payload.email, f"Your code is {code}")\n    return {"sent": True}\n\n@api.post("/verify-code")\nasync def verify_code(payload: VerifyCode):\n    valid = await api.verify_otp(identifier=payload.email, token=payload.token)\n    return {"valid": valid}`,
+        note: "Provide your own send_email function and include the router with app.include_router(api). Rate limit both routes. Router OTP methods require an active request. The application also exposes app.generate_otp() and app.verify_otp().",
+      },
+    ],
+  },
+  {
+  "id": "email",
+  "group": "Realtime and services",
+  "title": "Email with SMTP, IMAP and POP",
+  "eyebrow": "EMAIL · SERVICES",
+  "summary": "Send, queue and retrieve email using Python's built-in mail libraries.",
+  "readTime": "7 min",
+  "tags": [
+    "email",
+    "smtp",
+    "imap",
+    "pop",
+    "background",
+    "html",
+    "attachments"
+  ],
+  "steps": [
+    {
+      "title": "Configure the protocols you need",
+      "body": "Run these commands from your project directory. Each adds missing settings to settings.py and preserves existing values. No extra mail package is required.",
+      "filename": "Terminal",
+      "code": "python lenora.py email_smtp\npython lenora.py email_imap\npython lenora.py email_pop"
+    },
+    {
+      "title": "Set server credentials",
+      "body": "Replace the example hosts and addresses with your provider's settings. Load environment variables before creating LENAPI(). Set TLS or SSL for SMTP, and use SSL for incoming mail.",
+      "filename": "settings.py",
+      "code": "import os\n\nEMAIL_HOST = \"smtp.example.com\"\nEMAIL_PORT = 587\nEMAIL_USERNAME = \"support@example.com\"\nEMAIL_PASSWORD = os.getenv(\"EMAIL_PASSWORD\")\nEMAIL_FROM = \"support@example.com\"\nEMAIL_USE_TLS = True\nEMAIL_USE_SSL = False\nEMAIL_TIMEOUT = 30\n\nEMAIL_IMAP_HOST = \"imap.example.com\"\nEMAIL_IMAP_PORT = 993\nEMAIL_IMAP_USERNAME = \"support@example.com\"\nEMAIL_IMAP_PASSWORD = os.getenv(\"EMAIL_IMAP_PASSWORD\")\nEMAIL_IMAP_USE_SSL = True\n\nEMAIL_POP_HOST = \"pop.example.com\"\nEMAIL_POP_PORT = 995\nEMAIL_POP_USERNAME = \"support@example.com\"\nEMAIL_POP_PASSWORD = os.getenv(\"EMAIL_POP_PASSWORD\")\nEMAIL_POP_USE_SSL = True",
+      "note": "Use your deployment's environment variables or load a local .env with python-dotenv before settings are imported. Keep credentials out of Git. For implicit SMTP SSL on port 465, set EMAIL_USE_TLS=False and EMAIL_USE_SSL=True."
+    },
+    {
+      "title": "Send from a router",
+      "body": "The router resolves the hosting application's email service during a request. Supply HTML directly or read your own HTML file into html_format. Attachments are local file paths.",
+      "filename": "app/router.py",
+      "code": "from lenapi import Router\n\napi = Router()\n\n@api.post(\"/welcome\")\nasync def welcome():\n    result = await api.send_email(\n        to=\"user@example.com\",\n        subject=\"Welcome\",\n        message=\"Your account is ready.\",\n        html_format=\"<h1>Welcome</h1>\",\n        cc=[\"manager@example.com\"],\n        bcc=[\"audit@example.com\"],\n        attachments=[\"files/invoice.pdf\"],\n    )\n    return {\"refused\": result[\"refused\"]}"
+    },
+    {
+      "title": "Read an inbox",
+      "body": "IMAP supports folders and unread filtering. Messages are not marked read unless mark_read=True. POP retrieves from the mailbox and does not support folders or read flags. Both return parsed message fields and attachment bytes.",
+      "filename": "app/router.py",
+      "code": "from lenapi import Router\n\napi = Router()\n\n@api.get(\"/inbox\")\nasync def inbox():\n    emails = await api.receive_email(\n        protocol=\"imap\", folder=\"INBOX\", limit=20,\n        unread_only=True, mark_read=False,\n    )\n    return [{\"id\": m[\"id\"], \"subject\": m[\"subject\"],\n             \"from\": m[\"from\"], \"message\": m[\"message\"]} for m in emails]\n\n@api.get(\"/pop-inbox\")\nasync def pop_inbox():\n    emails = await api.receive_email(protocol=\"pop\", limit=20)\n    return [{\"id\": m[\"id\"], \"subject\": m[\"subject\"]} for m in emails]",
+      "note": "Protect inbox routes with authentication and authorization. Attachment data is bytes, so encode it or serve it through a protected file response when returning it to clients."
+    },
+    {
+      "title": "Configure background delivery",
+      "body": "Export the queue from main.py for worker discovery. configure_email registers the delivery handler. The default database queue requires a configured SQL database.",
+      "filename": "main.py",
+      "code": "from lenapi import LENAPI, configure_email\nfrom app.router import api\n\napp = LENAPI()\nqueue = configure_email(app, max_attempts=3, retry_delay=60)\napp.include_router(api)"
+    },
+    {
+      "title": "Queue or schedule email",
+      "body": "A queued send returns a job ID. Start the worker alongside the API. Use a shared database or Redis queue when running separate processes.",
+      "filename": "app/router.py",
+      "code": "from datetime import datetime, timedelta, timezone\nfrom lenapi import Router\n\napi = Router()\n\n@api.post(\"/welcome\")\nasync def welcome():\n    job = await api.send_email(\n        to=\"user@example.com\", subject=\"Welcome\",\n        message=\"Your account is ready.\", background=True,\n    )\n    return {\"job_id\": job[\"job_id\"]}\n\n@api.post(\"/reminder\")\nasync def reminder():\n    job = await api.send_email(\n        to=\"user@example.com\", subject=\"Reminder\",\n        message=\"Your class starts soon.\",\n        scheduled_at=datetime.now(timezone.utc) + timedelta(hours=1),\n    )\n    return {\"job_id\": job[\"job_id\"]}"
+    },
+    {
+      "title": "Run the worker",
+      "body": "Run the worker in a separate process with the same settings as the API. Delivery can be retried after failure; SMTP delivery may be duplicated if a worker stops after sending.",
+      "filename": "Terminal",
+      "code": "python lenora.py background-worker\n# In another terminal\npython lenora.py run"
+    },
+    {
+      "title": "Use the application directly",
+      "body": "LENAPI exposes the same methods. For synchronous code use send_email_sync() or receive_email_sync(). Background scheduling is available on the async send method.",
+      "code": "from lenapi import LENAPI\n\napp = LENAPI()\n\n@app.post(\"/send\")\nasync def send():\n    await app.send_email(\n        to=\"user@example.com\", subject=\"Hello\", message=\"Hello\",\n    )\n    return {\"sent\": True}"
+    }
+  ]
+},
   {
     id: "dependencies",
     group: "Security",
@@ -1264,6 +3067,18 @@ app.include_router(api)`,
         note: "WebhookAuth verifies timestamp + '.' + the exact raw body when timestamp_header is configured; without a timestamp header, it verifies the exact raw body. This provider-style format is different from hmac_auth's canonical request signature. Follow the sending provider's documented format rather than changing its payload before verification.",
       },
       {
+        title: "Send a signed billing webhook",
+        body: "The sender serializes JSON once and signs the timestamp, a dot, and the exact body bytes with HMAC-SHA256. Send the signature, event ID and timestamp in the headers configured on the receiver. Both services use the same secret.",
+        code: "import hashlib\nimport hmac\nimport json\nimport time\nimport uuid\nimport httpx\nimport settings\n\nasync def send_billing_event(payload: dict, event_id: str):\n    body = json.dumps(payload, separators=(\",\", \":\")).encode(\"utf-8\")\n    timestamp = str(int(time.time()))\n    message = timestamp.encode(\"ascii\") + b\".\" + body\n    signature = hmac.new(\n        settings.WEBHOOK_SECRET.encode(\"utf-8\"), message, hashlib.sha256\n    ).hexdigest()\n\n    async with httpx.AsyncClient(timeout=15) as client:\n        response = await client.post(\n            settings.BILLING_WEBHOOK_URL,\n            content=body,\n            headers={\n                \"Content-Type\": \"application/json\",\n                \"X-Webhook-Signature\": signature,\n                \"X-Webhook-Id\": event_id,\n                \"X-Webhook-Timestamp\": timestamp,\n            },\n        )\n        response.raise_for_status()\n\n# Generate the ID once per event and retain it for retries.\n# event_id = str(uuid.uuid4())\n# await send_billing_event({\"event\": \"payment.success\"}, event_id)",
+        note: "Keep the event ID stable across retries and generate a fresh timestamp and signature for each attempt. This format is for a sender you control. Follow the provider's signing specification for third party integrations.",
+      },
+      {
+        title: "Forward a verified webhook to a callback",
+        body: "After webhook_auth verifies an incoming request, read its JSON and POST it to a configured callback URL. The example sends an application callback key that the destination must verify.",
+        code: "from typing import Any\nimport httpx\nfrom lenapi import Body, Depends, LENAPI\nfrom lenapi.security import webhook_auth\nimport settings\n\napp = LENAPI()\nprovider_hook = webhook_auth(\n    settings.WEBHOOK_SECRET,\n    security_store=app.security_store,\n    provider=\"billing\",\n    signature_header=\"x-webhook-signature\",\n    event_id_header=\"x-webhook-id\",\n    timestamp_header=\"x-webhook-timestamp\",\n    tolerance_seconds=300,\n)\n\n@app.post(\"/webhooks/billing\", auth=provider_hook)\nasync def receive_billing_event(\n    payload: Any = Body(),\n    verified=Depends(provider_hook),\n):\n    # Validate the event before forwarding.\n    async with httpx.AsyncClient(timeout=15) as client:\n        response = await client.post(\n            settings.BILLING_CALLBACK_URL,\n            json={\"event_id\": verified[\"event_id\"], \"payload\": payload},\n            headers={\"X-Callback-Key\": settings.CALLBACK_KEY},\n        )\n        response.raise_for_status()\n    return {\"received\": True, \"event_id\": verified[\"event_id\"]}",
+        note: "Set WEBHOOK_SECRET, BILLING_CALLBACK_URL and CALLBACK_KEY through your environment or secret manager. The current webhook helper records event IDs before the handler runs. If forwarding fails, a provider retry can be acknowledged as a duplicate. For reliable delivery, persist the event and forwarding job together and retry from a durable queue. Validate event IDs from signed payload data when available.",
+      },
+      {
         title: "Use hmac_auth for a partner-defined request signature",
         body: "Use hmac_auth when your partner can sign each request using LenAPI's canonical format: timestamp, HTTP method, path and query, SHA-256 digest of the exact body, and unique nonce. This format binds the signature to the route and rejects stale timestamps and replayed nonces. The sender must use the same canonicalization and header names.",
         code: `from lenapi import Depends, LENAPI, Request\nfrom lenapi.security import hmac_auth\nimport settings\n\napp = LENAPI()\npartner_auth = hmac_auth(\n    settings.PARTNER_HMAC_SECRET,\n    tolerance_seconds=300,\n    nonce_store=app.security_store,\n    header_name="X-Partner-Signature",\n)\n\n@app.post("/webhooks/partner", auth=partner_auth)\nasync def receive_partner_event(\n    request: Request,\n    identity=Depends(partner_auth),\n):\n    payload = await request.json()  # can be any JSON shape\n    return {"accepted": True, "payload": payload}`,
@@ -1292,11 +3107,11 @@ app.include_router(api)`,
   {
     id: "background",
     group: "Realtime and services",
-    title: "Background tasks and durable queues",
+    title: "Background tasks, queues and cron",
     eyebrow: "GUIDE 17 · BACKGROUND WORK",
-    summary: "Run small post-response tasks or persist jobs for a separate worker process.",
+    summary: "Run post-response tasks, durable jobs, recurring intervals and cron schedules.",
     readTime: "6 min",
-    tags: ["background", "queue", "worker", "database", "redis", "task"],
+    tags: ["background", "queue", "worker", "database", "redis", "task", "cron", "cronjob", "scheduled", "daily_at", "every"],
     steps: [
       {
         title: "Use short-lived response tasks",
@@ -1313,6 +3128,40 @@ app.include_router(api)`,
         body: "Export the queue and register tasks in main.py. Start a separate worker process with the project CLI. The worker applies its queue migration before consuming jobs.",
         code: `python lenora.py background-worker`,
         note: "The cache/memory backend is ephemeral and cannot be shared between an API process and a separate worker process.",
+      },
+      {
+        "title": "Schedule recurring tasks",
+        "body": "Register recurring jobs in the module that exports queue. Both the API and worker must load the same queue and task definitions.",
+        "filename": "main.py",
+        "code": "from lenapi import LENAPI, BackgroundQueue\n\napp = LENAPI()\nqueue = BackgroundQueue(app.database)\n\n@queue.every(minutes=5, name=\"cleanup\")\nasync def cleanup():\n    print(\"Run cleanup\")\n\n@queue.every(hours=2, name=\"refresh_reports\", run_immediately=True)\ndef refresh_reports():\n    print(\"Refresh reports\")\n\n@queue.daily_at(\"09:00\", timezone=\"Africa/Lagos\", name=\"daily_report\")\nasync def daily_report():\n    print(\"Send daily report\")",
+        "note": "every() accepts seconds, minutes, hours and days. The first run is at the next interval boundary unless run_immediately=True. daily_at() uses HH:MM and defaults to UTC."
+      },
+      {
+        "title": "Schedule jobs with cron",
+        "body": "Use queue.cron() for calendar schedules. The five fields represent minute, hour, day of month, month and day of week.",
+        "filename": "main.py",
+        "code": "@queue.cron(\"*/5 * * * *\", name=\"cleanup\")\nasync def cleanup():\n    print(\"Run cleanup\")\n\n@queue.cron(\"0 9 * * 1-5\", timezone=\"Africa/Lagos\", name=\"weekday_report\")\nasync def weekday_report():\n    print(\"Send weekday report\")\n\n@queue.cron(\"0 0 1 * *\", timezone=\"Africa/Lagos\", name=\"monthly_report\")\nasync def monthly_report():\n    print(\"Send monthly report\")",
+        "note": "Define these after creating queue. Use unique task names if combining these examples with the interval example."
+      },
+      {
+        "title": "Cron expression reference",
+        "body": "Use numeric values, lists, ranges and steps. Sunday is 0 or 7. When both day of month and day of week are restricted, either can match.",
+        "list": [
+          "*/5 * * * * — every five minutes",
+          "0 * * * * — every hour",
+          "0 9 * * * — daily at 09:00",
+          "0 9 * * 1-5 — weekdays at 09:00",
+          "0 0 * * 0 — Sundays at midnight",
+          "0 0 1 * * — first day of each month"
+        ],
+        "note": "The default timezone is UTC. Nonexistent local times are skipped and repeated local times run once at their first occurrence."
+      },
+      {
+        "title": "Run scheduled jobs",
+        "body": "Start the same background worker for queued and recurring jobs. Database and Redis backends deduplicate scheduled jobs across workers sharing the same queue and schedule names.",
+        "filename": "Terminal",
+        "code": "python lenora.py background-worker",
+        "note": "Missed occurrences during downtime are skipped. Jobs can be retried, so make handlers idempotent. Memory queues cannot share jobs with a separate worker."
       },
     ],
   },

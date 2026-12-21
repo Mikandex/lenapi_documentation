@@ -175,3 +175,12 @@
   .guideCards { grid-template-columns: 1fr; }
   .articleFooter { align-items: flex-start; flex-direction: column; gap: 14px; }
 }
+
+.clearSearch { border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: 20px; padding: 0 3px; }
+.searchWrap input::-webkit-search-cancel-button { display: none; }
+.searchResults { display: grid; gap: 14px; }
+.searchResults h1, .searchResults .lead { margin: 0; }
+.searchResult { display: grid; gap: 5px; padding: 16px; border: 1px solid var(--line); border-radius: 10px; text-decoration: none; color: var(--ink); }
+.searchResult:hover, .searchResult:focus-visible { border-color: #4b8768; background: #f5faf7; }
+.searchResult small { color: #527261; font-size: 12px; }
+.searchResult span { color: var(--muted); font-size: 14px; line-height: 1.5; }

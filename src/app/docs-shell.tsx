@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { guideGroups, guides } from "./docs-data";
@@ -29,41 +29,54 @@ export default function DocsShell({ initialGuideId = "introduction" }: { initial
   const [menuOpen, setMenuOpen] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
   const active = guides.find((guide) => guide.id === activeId) ?? guides[0];
-  const filteredGroups = useMemo(() => {
-    const terms = search
-      .trim()
-      .toLocaleLowerCase()
-      .split(/\s+/)
-      .filter(Boolean);
-    if (terms.length === 0) return guideGroups;
-    const searchableText = (guide: (typeof guides)[number]) => [
-      guide.title,
-      guide.summary,
-      ...guide.tags,
-      ...guide.steps.flatMap((step) => [
-        step.title,
-        step.body,
-        ...(step.list ?? []),
-        step.code ?? "",
-        step.note ?? "",
-      ]),
-    ].join(" ").toLocaleLowerCase();
-    return guideGroups
-      .map((group) => ({
-        ...group,
-        // Match each query word independently, including partial words such as
-        // "data" in "database", across explanations, examples, and code.
-        guides: group.guides.filter((guide) => {
-          const content = searchableText(guide);
-          return terms.every((term) => content.includes(term));
-        }),
-      }))
-      .filter((group) => group.guides.length > 0);
-  }, [search]);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const query = search.trim();
+  const results = useMemo(() => {
+    const normalize = (value: string) => value
+      .replace(/([a-z])([A-Z])/g, "$1 $2")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim();
+    const terms = normalize(query).split(/\s+/).filter(Boolean);
+    if (!terms.length) return [];
+    return guides.flatMap((guide) => {
+      const guideText = normalize([guide.title, guide.summary, ...guide.tags].join(" "));
+      return guide.steps.flatMap((step, index) => {
+        const title = normalize(step.title);
+        const text = normalize([step.title, step.body, ...(step.list ?? []), step.code ?? "", step.note ?? ""].join(" "));
+        if (!terms.every((term) => text.includes(term) || guideText.includes(term))) return [];
+        const score = terms.reduce((sum, term) => sum
+          + (title.includes(term) ? 5 : 0)
+          + (guideText.includes(term) ? 2 : 0)
+          + (text.includes(term) ? 1 : 0), 0);
+        return [{ guide, step, index, score }];
+      });
+    }).sort((a, b) => b.score - a.score);
+  }, [query]);
+
+  useEffect(() => {
+    function handleShortcut(event: KeyboardEvent) {
+      const target = event.target as HTMLElement | null;
+      if (event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey
+        && !target?.closest("input, textarea, [contenteditable=true]")) {
+        event.preventDefault();
+        setMenuOpen(true);
+        searchInput.current?.focus();
+      }
+      if (event.key === "Escape") {
+        setSearch("");
+        setMenuOpen(false);
+        searchInput.current?.blur();
+      }
+    }
+    window.addEventListener("keydown", handleShortcut);
+    return () => window.removeEventListener("keydown", handleShortcut);
+  }, []);
   const activeIndex = guides.findIndex((guide) => guide.id === activeId);
 
   function selectGuide(id: string) {
     setActiveId(id);
+    setSearch("");
     setMenuOpen(false);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -86,19 +99,21 @@ export default function DocsShell({ initialGuideId = "introduction" }: { initial
           <span className={styles.brandText}>LenAPI<span>DEVELOPER DOCS</span></span>
         </Link>
 
-        <div className={styles.searchWrap}>
+        <form className={styles.searchWrap} onSubmit={(event) => { event.preventDefault(); setMenuOpen(false); window.scrollTo({ top: 0 }); }}>
           <Glyph name="search" />
           <input
+            ref={searchInput}
+            type="search"
             aria-label="Search documentation"
             placeholder="Search guides, topics, and code"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
           />
-          <kbd>/</kbd>
-        </div>
+          {search ? <button type="button" className={styles.clearSearch} aria-label="Clear search" onClick={() => setSearch("")}>×</button> : <kbd>/</kbd>}
+        </form>
 
         <nav className={styles.navigation} aria-label="Documentation navigation">
-          {filteredGroups.map((group) => (
+          {guideGroups.map((group) => (
             <section className={styles.navGroup} key={group.title}>
               <p className={styles.navHeading}>{group.title}</p>
               {group.guides.map((guide) => (
@@ -115,7 +130,6 @@ export default function DocsShell({ initialGuideId = "introduction" }: { initial
               ))}
             </section>
           ))}
-          {filteredGroups.length === 0 && <p className={styles.emptySearch}>No guides match “{search}”.</p>}
         </nav>
 
         <div className={styles.sidebarBottom}>
@@ -142,6 +156,30 @@ export default function DocsShell({ initialGuideId = "introduction" }: { initial
 
         <div className={styles.contentFrame}>
           <main className={styles.article}>
+            {query ? (
+              <section className={styles.searchResults} aria-label="Search results">
+                <span className={styles.sectionLabel}>DOCUMENTATION SEARCH</span>
+                <h1>Search results</h1>
+                <p className={styles.lead} role="status">{results.length} results for “{query}”</p>
+                {results.length === 0 && <p>Try a shorter term, a class name, or a topic such as cron.</p>}
+                {results.map(({ guide, step, index }) => {
+                  const path = guide.id === "introduction" ? "/" : `/${guide.id}`;
+                  return (
+                    <Link key={`${guide.id}-${index}`} className={styles.searchResult}
+                      href={`${path}#step-${index + 1}`}
+                      onClick={() => {
+                        setActiveId(guide.id);
+                        setSearch("");
+                        setMenuOpen(false);
+                      }}>
+                      <small>{guide.title}</small>
+                      <strong>{step.title}</strong>
+                      <span>{step.body}</span>
+                    </Link>
+                  );
+                })}
+              </section>
+            ) : <>
             <div className={styles.articleMeta}>
               <span className={styles.eyebrow}>{active.eyebrow}</span>
               <span className={styles.readTime}>{active.readTime} read</span>
@@ -228,6 +266,7 @@ export default function DocsShell({ initialGuideId = "introduction" }: { initial
                 {guides[(activeIndex + 1) % guides.length].title} <Glyph name="arrow" />
               </Link>
             </footer>
+            </>}
           </main>
 
           <aside className={styles.rightRail}>
