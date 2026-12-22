@@ -2839,7 +2839,7 @@ app.include_router(api)`,
     },
     {
       "title": "Send from a router",
-      "body": "The router resolves the hosting application's email service during a request. Supply HTML directly or read your own HTML file into html_format. Attachments are local file paths.",
+      "body": "The router resolves the hosting application's email service during a request. Supply HTML directly or read your own HTML file into html_format. Attachments are local file paths inside EMAIL_ATTACHMENT_ROOTS. See Email security and delivery controls for queue encryption and limits.",
       "filename": "app/router.py",
       "code": "from lenapi import Router\n\napi = Router()\n\n@api.post(\"/welcome\")\nasync def welcome():\n    result = await api.send_email(\n        to=\"user@example.com\",\n        subject=\"Welcome\",\n        message=\"Your account is ready.\",\n        html_format=\"<h1>Welcome</h1>\",\n        cc=[\"manager@example.com\"],\n        bcc=[\"audit@example.com\"],\n        attachments=[\"files/invoice.pdf\"],\n    )\n    return {\"refused\": result[\"refused\"]}"
     },
@@ -2872,6 +2872,50 @@ app.include_router(api)`,
       "title": "Use the application directly",
       "body": "LENAPI exposes the same methods. For synchronous code use send_email_sync() or receive_email_sync(). Background scheduling is available on the async send method.",
       "code": "from lenapi import LENAPI\n\napp = LENAPI()\n\n@app.post(\"/send\")\nasync def send():\n    await app.send_email(\n        to=\"user@example.com\", subject=\"Hello\", message=\"Hello\",\n    )\n    return {\"sent\": True}"
+    }
+  ]
+},
+  {
+  "id": "email-security",
+  "group": "Realtime and services",
+  "title": "Email security and delivery controls",
+  "eyebrow": "EMAIL · OPERATIONS",
+  "summary": "Configure sender domains, limits, encrypted queues and scheduled delivery.",
+  "readTime": "6 min",
+  "tags": [
+    "email",
+    "smtp",
+    "queue",
+    "security",
+    "schedule"
+  ],
+  "steps": [
+    {
+      "title": "Configure delivery policy",
+      "body": "Domain lists apply to the sender. An empty allow list permits any domain subject to SAME_DOMAIN and the deny list. EMAIL_FROM is optional and defaults to EMAIL_USERNAME. A per-send email_from overrides it within policy.",
+      "filename": "settings.py",
+      "code": "SAME_DOMAIN = True\nALLOW_EMAIL_DOMAINS = []\nDISALLOWED_EMAIL_DOMAINS = []\n# EMAIL_FROM = \"support@example.com\"\n\nEMAIL_MAX_MESSAGE_SIZE = 35 * 1024 * 1024\nEMAIL_MAX_BODY_SIZE = 1024 * 1024\nEMAIL_MAX_RECIPIENTS = 50\nEMAIL_MAX_CONCURRENT_SENDS = 5\nEMAIL_MAX_ATTACHMENT_SIZE = 10 * 1024 * 1024\nEMAIL_MAX_TOTAL_ATTACHMENT_SIZE = 25 * 1024 * 1024\nEMAIL_MAX_ATTACHMENTS = 10\nEMAIL_ATTACHMENT_ROOTS = [BASE_DIR / \"mail_attachments\"]\nEMAIL_VERIFY_TLS = True\nEMAIL_RATE_LIMIT = \"100/minute\"",
+      "note": "TLS certificate verification is required. SMTP authentication requires TLS or SSL. Attachment paths must be inside trusted configured directories. Rate limits use the configured security store; concurrency is per process."
+    },
+    {
+      "title": "Protect persistent queues",
+      "body": "Install the optional encryption extra and set the same secret in the API and worker environments. Generate a Fernet key once and keep it outside Git. Persistent queues require this key unless plaintext is explicitly allowed.",
+      "filename": "Terminal",
+      "code": "python -m pip install 'lenapi[email-security]'\npython -c \"from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())\""
+    },
+    {
+      "title": "Set queue policy",
+      "body": "Completed messages are removed from the payload immediately by default. Failed messages are retained for the configured period for manual resend. Retry settings apply to temporary delivery failures.",
+      "filename": "settings.py",
+      "code": "EMAIL_QUEUE_KEY = os.getenv(\"EMAIL_QUEUE_KEY\")\nEMAIL_QUEUE_ALLOW_PLAINTEXT = False\nEMAIL_RETAIN_SENT = False\nEMAIL_RETAIN_TIME = 3600\nEMAIL_FAILED_RETENTION_SECONDS = 3600\nEMAIL_MAX_RETRIES = 1\nEMAIL_RETRY_DELAY_SECONDS = 60",
+      "note": "Setting EMAIL_QUEUE_ALLOW_PLAINTEXT=True permits unencrypted persistent payloads. Rotate keys only after draining jobs encrypted with the old key. SMTP can deliver twice if a worker crashes after sending."
+    },
+    {
+      "title": "Manage jobs",
+      "body": "Use a protected route and verify that the caller owns the job before calling these methods. A job can be cancelled only before delivery starts. Resend requires a retained payload and creates a new job.",
+      "filename": "app/router.py",
+      "code": "from lenapi import Router\n\napi = Router()\n\n@api.post(\"/schedule\")\nasync def schedule():\n    return await api.send_email(\n        to=\"user@example.com\", subject=\"Reminder\",\n        message=\"Your class starts soon.\", scheduled_at=300,\n    )\n\n# Inside authenticated handlers, after checking job ownership:\n# await api.email_status(job_id=job_id)\n# await api.unschedule_email(job_id=job_id)\n# await api.unqueue_email(job_id=job_id)\n# await api.cancel_email(job_id=job_id)\n# await api.resend_email(job_id=job_id)",
+      "note": "scheduled_at accepts nonnegative seconds or a timezone-aware datetime. Omitting it sends directly unless background=True. Run the background worker for queued delivery."
     }
   ]
 },
