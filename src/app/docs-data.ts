@@ -2881,7 +2881,7 @@ app.include_router(api)`,
   "title": "Email security and delivery controls",
   "eyebrow": "EMAIL · OPERATIONS",
   "summary": "Configure sender domains, limits, encrypted queues and scheduled delivery.",
-  "readTime": "6 min",
+  "readTime": "10 min",
   "tags": [
     "email",
     "smtp",
@@ -2916,6 +2916,38 @@ app.include_router(api)`,
       "filename": "app/router.py",
       "code": "from lenapi import Router\n\napi = Router()\n\n@api.post(\"/schedule\")\nasync def schedule():\n    return await api.send_email(\n        to=\"user@example.com\", subject=\"Reminder\",\n        message=\"Your class starts soon.\", scheduled_at=300,\n    )\n\n# Inside authenticated handlers, after checking job ownership:\n# await api.email_status(job_id=job_id)\n# await api.unschedule_email(job_id=job_id)\n# await api.unqueue_email(job_id=job_id)\n# await api.cancel_email(job_id=job_id)\n# await api.resend_email(job_id=job_id)",
       "note": "scheduled_at accepts nonnegative seconds or a timezone-aware datetime. Omitting it sends directly unless background=True. Run the background worker for queued delivery."
+    },
+    {
+      "title": "Override the sender for one message",
+      "body": "The per-message sender takes precedence over EMAIL_FROM and EMAIL_USERNAME. Sender domain restrictions still apply.",
+      "filename": "app/router.py",
+      "code": "from lenapi import Router\n\napi = Router()\n\n@api.post(\"/send-receipt\")\nasync def send_receipt():\n    result = await api.send_email(\n        to=\"customer@example.com\",\n        email_from=\"billing@example.com\",\n        subject=\"Payment receipt\",\n        message=\"Your payment was received.\",\n        html_format=\"<p>Your payment was received.</p>\",\n        cc=[\"accounts@example.com\"],\n        bcc=[\"audit@example.com\"],\n    )\n    return {\"refused\": result[\"refused\"]}"
+    },
+    {
+      "title": "Send an HTML template and attachment",
+      "body": "Read a developer-owned template and supply an attachment from an allowed directory. Escape user-provided values when rendering HTML.",
+      "filename": "app/email_tasks.py",
+      "code": "from pathlib import Path\nfrom html import escape\n\nasync def send_welcome(api, email, name):\n    template = Path(\"templates/welcome.html\").read_text(encoding=\"utf-8\")\n    html = template.replace(\"{{name}}\", escape(name))\n    return await api.send_email(\n        to=email, subject=\"Welcome\",\n        message=f\"Welcome, {name}.\", html_format=html,\n        attachments=[\"mail_attachments/guide.pdf\"],\n        background=True,\n    )",
+      "note": "Set EMAIL_ATTACHMENT_ROOTS = [BASE_DIR / \"mail_attachments\"] and configure the queue before using background=True."
+    },
+    {
+      "title": "Choose direct, background or scheduled delivery",
+      "body": "Direct sending waits for SMTP. Background and scheduled sends return a job_id. A delay is measured in seconds from enqueueing. A timezone-aware datetime is also supported.",
+      "filename": "app/email_tasks.py",
+      "code": "from datetime import datetime, timedelta, timezone\n\nasync def delivery_examples(api):\n    direct = await api.send_email(\n        to=\"user@example.com\", subject=\"Hello\", message=\"Hello\",\n    )\n    queued = await api.send_email(\n        to=\"user@example.com\", subject=\"Welcome\", message=\"Welcome\",\n        background=True,\n    )\n    scheduled = await api.send_email(\n        to=\"user@example.com\", subject=\"Reminder\", message=\"Class soon\",\n        scheduled_at=300,\n    )\n    scheduled_at = datetime.now(timezone.utc) + timedelta(hours=1)\n    later = await api.send_email(\n        to=\"user@example.com\", subject=\"Reminder\", message=\"Class soon\",\n        scheduled_at=scheduled_at,\n    )\n    return queued[\"job_id\"], scheduled[\"job_id\"], later[\"job_id\"]"
+    },
+    {
+      "title": "Check and manage a job",
+      "body": "Store the returned job ID with its owner in your application database. Call these helpers only after authenticating the caller and checking ownership. Cancellation succeeds only before processing begins.",
+      "filename": "app/email_tasks.py",
+      "code": "async def job_status(api, owned_job_id):\n    return await api.email_status(job_id=owned_job_id)\n\nasync def cancel_scheduled(api, owned_job_id):\n    return await api.unschedule_email(job_id=owned_job_id)\n\nasync def cancel_queued(api, owned_job_id):\n    return await api.unqueue_email(job_id=owned_job_id)\n\nasync def cancel_either(api, owned_job_id):\n    return await api.cancel_email(job_id=owned_job_id)\n\nasync def resend_retained(api, owned_job_id):\n    return await api.resend_email(job_id=owned_job_id)",
+      "note": "These are application helpers. Pass the Router or LENAPI instance during a request. Resending creates a new job and requires a retained payload. Never expose arbitrary job IDs without an ownership check."
+    },
+    {
+      "title": "Send synchronously",
+      "body": "For synchronous handlers use send_email_sync(). For async handlers use await send_email(). Queue scheduling uses the async API.",
+      "filename": "main.py",
+      "code": "from lenapi import LENAPI\n\napp = LENAPI()\n\n@app.post(\"/send\")\ndef send():\n    result = app.send_email_sync(\n        to=\"user@example.com\", subject=\"Hello\", message=\"Hello\",\n    )\n    return {\"refused\": result[\"refused\"]}"
     }
   ]
 },
