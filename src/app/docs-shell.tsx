@@ -149,7 +149,8 @@ export default function DocsShell({ initialGuideId = "introduction" }: { initial
           <button className={styles.mobileMenu} aria-label="Open navigation" onClick={() => setMenuOpen(true)}><Glyph name="menu" /></button>
           <div className={styles.breadcrumb}><span>Documentation</span><Glyph name="chevron" /><b>{active.title}</b></div>
           <div className={styles.topbarRight}>
-            <span className={styles.status}><i /> API reference</span>
+            <Link className={styles.status} href="/api-reference" onClick={() => selectGuide("api-reference")}><i /> API reference</Link>
+            <Link className={styles.githubLink} href="/api-history" onClick={() => selectGuide("api-history")}>API history</Link>
             <a href="https://github.com/Mikandex/lenapi" target="_blank" rel="noreferrer" className={styles.githubLink}>GitHub <Glyph name="arrow" /></a>
           </div>
         </header>

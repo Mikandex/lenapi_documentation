@@ -20,6 +20,58 @@ export type Guide = {
 
 export const guides: Guide[] = [
   {
+    id: "api-reference",
+    group: "Start here",
+    title: "API reference",
+    eyebrow: "REFERENCE · OPENAPI",
+    summary: "Explore the routes and schemas exposed by your running LenAPI application.",
+    readTime: "2 min",
+    tags: ["api", "reference", "swagger", "openapi", "docs"],
+    steps: [
+      {
+        title: "Open the interactive reference",
+        body: "Start your application and open its Swagger UI. The reference is generated from the routes and schemas registered by your application.",
+        code: "# Default development URLs\n# http://127.0.0.1:8009/docs/\n# http://127.0.0.1:8009/openapi.json",
+        note: "The URLs can be changed or protected in your application configuration.",
+      },
+      {
+        title: "Browse release history",
+        body: "Use API history to review framework releases and changes before upgrading.",
+      },
+    ],
+  },
+  {
+    id: "api-history",
+    group: "Start here",
+    title: "API history",
+    eyebrow: "REFERENCE · RELEASE HISTORY",
+    summary: "Review LenAPI framework versions and notable changes.",
+    readTime: "3 min",
+    tags: ["api", "history", "versions", "releases", "changelog"],
+    steps: [
+      {
+        title: "1.0.3",
+        body: "GitHub source release adds authenticated JWT user-model injection through an auth parameter on protected routes. Configure a user_model on the JWT authenticator. PyPI publication may require a separate upload.",
+      },
+      {
+        title: "1.0.2",
+        body: "Secure email scheduling and delivery controls.",
+      },
+      {
+        title: "1.0.1",
+        body: "SMTP, IMAP and POP email services.",
+      },
+      {
+        title: "1.0.0",
+        body: "LenAPI 1.0 release.",
+      },
+      {
+        title: "Earlier releases",
+        body: "Repository release history includes 0.1.4.5, 0.1.4.4 and 0.1.4.2. Consult the GitHub commit history for changes in these releases.",
+      },
+    ],
+  },
+  {
     id: "introduction",
     group: "Start here",
     title: "Introduction to LenAPI",
@@ -1766,6 +1818,26 @@ app.include_router(api)
 # POST /login with email and password.
 # Send the access_token as Authorization: Bearer <access_token>.`,
         note: "Student must have email and password fields. Store passwords using make_password(). With the built-in User model, use app.authenticator and username instead. You can also mount auth.router() for POST /auth/token and /auth/refresh."
+      },
+      {
+        title: "Access the authenticated user model",
+        body: "Configure JWT with your user model. On a protected route, declare auth as a required parameter to load the current model using the verified token subject. Routes without this parameter do not perform the extra lookup. Missing or inactive users receive 401.",
+        code: `from lenapi import LENAPI, Router, authentication
+
+app = LENAPI()
+from app.models import RegisterUsers
+
+jwt = authentication(
+    "jwt", user_model=RegisterUsers, identifier_field="email", app=app,
+)
+api = Router()
+
+@api.get("/profile", auth=jwt)
+async def profile(auth):
+    return {"id": auth.id, "full_name": auth.full_name, "email": auth.email}
+
+app.include_router(api)`,
+        note: "Send Authorization: Bearer <access_token>. The auth parameter contains the model instance, so no Depends is needed. Only return fields intended for the client, and never return password hashes or secrets.",
       },
       {
         title: "Use your own user model",
